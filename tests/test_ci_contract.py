@@ -10,7 +10,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "tests.yml"
 RUST_WORKFLOW = ROOT / ".github" / "workflows" / "rust.yml"
-RUST_JOBS = {"rust-checks"}
+RUST_JOBS = {"rust-checks", "rust-parity"}
 REQUIRED_JOBS = {
     "offline-tests",
     "checkpoint-regression",
@@ -450,3 +450,44 @@ def test_rust_checks_format_lint_and_unit_test_against_cpu_libtorch() -> None:
     )["toolchain"]
     assert re.fullmatch(r"\d+\.\d+\.\d+", toolchain["channel"])
     assert {"rustfmt", "clippy"} <= set(toolchain["components"])
+
+
+def test_rust_parity_regenerates_goldens_from_the_verified_snapshot() -> None:
+    job = _workflow(RUST_WORKFLOW)["jobs"]["rust-parity"]
+    assert job["needs"] == "rust-checks"
+    # Goldens are written and compared on the same runner with the same thread count.
+    assert job["env"]["OMP_NUM_THREADS"] == job["env"]["MKL_NUM_THREADS"]
+    steps = _rust_steps("rust-parity")
+    order = [
+        "Recreate the locked environment",
+        "Verify checkpoint and tokenizer evidence",
+        "Write the Python goldens from the verified snapshot",
+        "Compare the Rust engine with the goldens",
+    ]
+    assert [_step_index("rust-parity", name) for name in order] == sorted(
+        _step_index("rust-parity", name) for name in order
+    )
+    assert "--frozen" in steps["Recreate the locked environment"]["run"]
+    verify = " ".join(steps["Verify checkpoint and tokenizer evidence"]["run"].split())
+    for token in (
+        "scripts/verify_checkpoint_manifest.py",
+        "--manifest evidence/checkpoint-manifest.json",
+        '--snapshot-dir "$RUNNER_TEMP/checkpoint-snapshot"',
+    ):
+        assert token in verify
+    goldens = steps["Write the Python goldens from the verified snapshot"]
+    assert goldens["env"] == {"HF_HUB_OFFLINE": "1"}
+    command = " ".join(goldens["run"].split())
+    for token in (
+        "rust/parity/make_goldens.py",
+        '--out "$RUNNER_TEMP/parity-goldens"',
+        "--devices cpu ",
+        '--model-dir "$RUNNER_TEMP/checkpoint-snapshot/checkpoint"',
+        '--tokenizer-dir "$RUNNER_TEMP/checkpoint-snapshot/tokenizer"',
+    ):
+        assert token in command
+    compare = steps["Compare the Rust engine with the goldens"]
+    assert compare["env"] == {"KRONOS_GOLDEN_DIR": "${{ runner.temp }}/parity-goldens"}
+    assert compare["run"] == (
+        "cargo test --release --locked --test parity -- --nocapture --test-threads=1"
+    )
