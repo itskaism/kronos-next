@@ -1,0 +1,5 @@
+# The toolchain CI and the README were checked with; clippy lints change between releases.
+[toolchain]
+channel = "1.96.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
