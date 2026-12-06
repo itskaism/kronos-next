@@ -1,0 +1,80 @@
+name: rust
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "rust/**"
+      - ".github/workflows/rust.yml"
+  pull_request:
+    paths:
+      - "rust/**"
+      - ".github/workflows/rust.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  # tch 0.24.0 binds libtorch 2.11.0 exactly. CI runners have no GPU, so the CPU-only wheel supplies
+  # libtorch; only its torch/lib and torch/include folders are used.
+  TORCH_VERSION: 2.11.0
+  TORCH_WHEEL_URL: https://download.pytorch.org/whl/cpu/torch-2.11.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl
+  TORCH_WHEEL_SHA256: f82e2ae20c1545bb03997d1cc3143d94e14b800038669ee1aca45808a9acc338
+  UV_NO_PROGRESS: "1"
+
+jobs:
+  rust-checks:
+    name: rust / fmt, advisories, clippy, unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LIBTORCH_ROOT: ${{ github.workspace }}/.cache/libtorch-cpu
+      LIBTORCH: ${{ github.workspace }}/.cache/libtorch-cpu/torch
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        working-directory: rust
+        run: rustup toolchain install
+      - name: Check formatting
+        working-directory: rust
+        run: cargo fmt --check
+      - name: Restore the CPU libtorch
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.LIBTORCH_ROOT }}
+          key: libtorch-cpu-${{ runner.os }}-${{ env.TORCH_VERSION }}-${{ env.TORCH_WHEEL_SHA256 }}
+      - name: Fetch and verify the CPU libtorch when not cached
+        run: |
+          if [ ! -f "$LIBTORCH/lib/libtorch_cpu.so" ]; then
+            wheel="$RUNNER_TEMP/torch-cpu.whl"
+            curl --fail --location --silent --show-error "$TORCH_WHEEL_URL" --output "$wheel"
+            printf '%s  %s\n' "$TORCH_WHEEL_SHA256" "$wheel" | sha256sum --check -
+            mkdir -p "$LIBTORCH_ROOT"
+            unzip -q "$wheel" 'torch/lib/*' 'torch/include/*' -d "$LIBTORCH_ROOT"
+            rm "$wheel"
+          fi
+          test ! -e "$LIBTORCH/lib/libtorch_cuda.so"
+      - name: Restore the Cargo registry and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            rust/target
+          key: rust-target-${{ runner.os }}-torch${{ env.TORCH_VERSION }}-cpu-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+      - name: Lint with clippy
+        working-directory: rust
+        run: cargo clippy --release --locked --all-targets -- -D warnings
+      - name: Run the unit tests
+        working-directory: rust
+        run: cargo test --release --locked --lib --bins
