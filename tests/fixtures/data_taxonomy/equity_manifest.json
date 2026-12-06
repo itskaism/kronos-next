@@ -1,0 +1,14 @@
+{
+  "asset_class": "equity",
+  "instrument_id": "AAPL",
+  "calendar_id": "us_equities",
+  "expected_freq": "h",
+  "source": "synthetic_local_fixture",
+  "provenance": "tests/fixtures/data_taxonomy/equity_minimal.csv",
+  "metadata": {
+    "ticker": "AAPL",
+    "exchange": "NASDAQ",
+    "currency": "USD",
+    "corporate_actions_uri": "file:///fixtures/equity/AAPL/corp_actions.json"
+  }
+}

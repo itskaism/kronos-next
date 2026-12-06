@@ -10,9 +10,12 @@ import torch.distributed as dist
 sys.path.append('../')
 from model import Kronos, KronosTokenizer, KronosPredictor
 
-from config_loader import CustomFinetuneConfig
-from finetune_tokenizer import train_tokenizer, set_seed, setup_logging as setup_tokenizer_logging
-from finetune_base_model import train_model, create_dataloaders, setup_logging as setup_basemodel_logging
+from finetune_csv.config_loader import CustomFinetuneConfig, training_device
+from finetune_csv.finetune_tokenizer import train_tokenizer, set_seed, setup_logging as setup_tokenizer_logging
+from finetune_csv.finetune_base_model import train_model, create_dataloaders, setup_logging as setup_basemodel_logging
+from finetune.utils.exact_resume import add_recovery_arguments, apply_recovery_arguments, read_checkpoint_manifest
+from finetune.utils.training_utils import ddp_collective_timeout
+from kronos_ops.checkpoint_pairing import require_pair
 
 
 class SequentialTrainer:
@@ -27,11 +30,7 @@ class SequentialTrainer:
         self.config.print_config_summary()
     
     def _setup_device(self):
-        if self.config.use_cuda and torch.cuda.is_available():
-            torch.cuda.set_device(self.local_rank)
-            device = torch.device(f"cuda:{self.local_rank}")
-        else:
-            device = torch.device("cpu")
+        device = training_device(self.config, self.local_rank)
         
         if self.rank == 0:
             print(f"Using device: {device} (rank={self.rank}, world_size={self.world_size}, local_rank={self.local_rank})")
@@ -41,12 +40,12 @@ class SequentialTrainer:
         if self.world_size > 1 and torch.cuda.is_available():
             backend = os.environ.get("DIST_BACKEND", "nccl").lower()
             if not dist.is_initialized():
-                dist.init_process_group(backend=backend)
+                dist.init_process_group(backend=backend, timeout=ddp_collective_timeout())
             if self.rank == 0:
                 print(f"Distributed training initialized: backend={backend}, world_size={self.world_size}")
         else:
             if self.rank == 0:
-                print("Distributed training not enabled, using single GPU/CPU training")
+                print("Distributed training not enabled, using single GPU training")
     
     def _check_existing_models(self):
         tokenizer_exists = os.path.exists(self.config.tokenizer_best_model_path)
@@ -82,7 +81,7 @@ class SequentialTrainer:
             logger.info("Loading pretrained tokenizer...")
             if self.rank == 0:
                 print("Loading pretrained tokenizer...")
-            tokenizer = KronosTokenizer.from_pretrained(self.config.pretrained_tokenizer_path)
+            tokenizer = KronosTokenizer.from_pretrained(self.config.pretrained_tokenizer_path, strict=True)
         else:
             if self.rank == 0:
                 print("pre_trained_tokenizer=False, randomly initializing Tokenizer architecture")
@@ -138,7 +137,7 @@ class SequentialTrainer:
         )
         training_time = time.time() - start_time
         
-        final_msg = f"Tokenizer training completed! Best validation loss: {best_val_loss:.4f}\nTraining time: {training_time/60:.2f} minutes\nModel saved to: {self.config.tokenizer_save_path}"
+        final_msg = f"Tokenizer training run ended. Best validation loss: {best_val_loss:.4f}\nTraining time: {training_time/60:.2f} minutes\nCheckpoints: {self.config.tokenizer_save_path}"
         logger.info(final_msg)
         if self.rank == 0:
             print(f"\n{final_msg}")
@@ -168,7 +167,7 @@ class SequentialTrainer:
             logger.info("Loading fine-tuned tokenizer...")
             if self.rank == 0:
                 print("Loading fine-tuned tokenizer...")
-            tokenizer = KronosTokenizer.from_pretrained(self.config.finetuned_tokenizer_path)
+            tokenizer = KronosTokenizer.from_pretrained(self.config.finetuned_tokenizer_path, strict=True)
         else:
             if self.rank == 0:
                 print("pre_trained_tokenizer=False, randomly initializing Tokenizer architecture for Predictor training")
@@ -200,7 +199,7 @@ class SequentialTrainer:
             logger.info("Loading pretrained predictor...")
             if self.rank == 0:
                 print("Loading pretrained predictor...")
-            model = Kronos.from_pretrained(self.config.pretrained_predictor_path)
+            model = Kronos.from_pretrained(self.config.pretrained_predictor_path, strict=True)
         else:
             if self.rank == 0:
                 print("pre_trained_predictor=False, randomly initializing Predictor architecture")
@@ -223,6 +222,8 @@ class SequentialTrainer:
                 learn_te=arch.get('learn_te', True)
             )
         model = model.to(self.device)
+        require_pair(model, tokenizer, model_source=self.config.pretrained_predictor_path,
+                     tokenizer_source=self.config.finetuned_tokenizer_path)
         
         model_size = sum(p.numel() for p in model.parameters())
         logger.info(f"Model parameters: {model_size:,}")
@@ -254,7 +255,7 @@ class SequentialTrainer:
         )
         training_time = time.time() - start_time
         
-        final_msg = f"Basemodel training completed! Best validation loss: {best_val_loss:.4f}\nTraining time: {training_time/60:.2f} minutes\nModel saved to: {self.config.basemodel_save_path}"
+        final_msg = f"Basemodel training run ended. Best validation loss: {best_val_loss:.4f}\nTraining time: {training_time/60:.2f} minutes\nCheckpoints: {self.config.basemodel_save_path}"
         logger.info(final_msg)
         if self.rank == 0:
             print(f"\n{final_msg}")
@@ -262,6 +263,16 @@ class SequentialTrainer:
         return True
     
     def run_training(self):
+        if self.config.resume_from and self.config.train_tokenizer and self.config.train_basemodel:
+            _, manifest = read_checkpoint_manifest(self.config.resume_from)
+            stage = manifest['identity']['training_stage']
+            if stage not in ('tokenizer', 'predictor'):
+                raise ValueError('Resume checkpoint does not identify a supported training stage')
+            self.config.train_tokenizer = stage == 'tokenizer'
+            self.config.train_basemodel = stage == 'predictor'
+        if self.config.resume_from or self.config.stop_after_step:
+            if self.config.train_tokenizer == self.config.train_basemodel or self.config.skip_existing:
+                raise ValueError('Recovery controls require one selected stage and skip_existing=False')
         if self.rank == 0:
             print("Starting Kronos model sequential fine-tuning training")
             print(f"Experiment name: {self.config.experiment_name}")
@@ -296,7 +307,7 @@ class SequentialTrainer:
             
             if self.rank == 0:
                 print("\n" + "="*60)
-                print("Training completed!")
+                print("Training run ended; inspect the committed resume checkpoint for its cursor.")
                 print("="*60)
                 print(f"Total training time: {total_time/60:.2f} minutes")
                 print(f"Tokenizer model: {self.config.tokenizer_best_model_path}")
@@ -318,18 +329,20 @@ class SequentialTrainer:
 
 def main():
     parser = argparse.ArgumentParser(description='Kronos Model Sequential Fine-tuning Training')
-    parser.add_argument('--config', type=str, default='config.yaml', 
-                       help='Configuration file path (default: config.yaml)')
+    parser.add_argument('--config', type=str, default=None,
+                       help='Configuration file path (default: finetune_csv/configs/config_xauusd.yaml)')
     parser.add_argument('--skip-tokenizer', action='store_true', 
                        help='Skip tokenizer training phase')
     parser.add_argument('--skip-basemodel', action='store_true', 
                        help='Skip basemodel training phase')
     parser.add_argument('--skip-existing', action='store_true', 
                        help='Skip training for existing models')
+    add_recovery_arguments(parser)
     
     args = parser.parse_args()
     
     trainer = SequentialTrainer(args.config)
+    apply_recovery_arguments(trainer.config, args)
     
     if args.skip_tokenizer:
         trainer.config.train_tokenizer = False
@@ -341,7 +354,7 @@ def main():
     success = trainer.run_training()
     
     if success:
-        print("Training completed successfully!")
+        print("Training run ended successfully.")
         if dist.is_available() and dist.is_initialized():
             dist.barrier()
             dist.destroy_process_group()
@@ -349,8 +362,8 @@ def main():
     else:
         print("Training failed!")
         if dist.is_available() and dist.is_initialized():
+            # No barrier here: another rank may have failed elsewhere and never reach it.
             try:
-                dist.barrier()
                 dist.destroy_process_group()
             except Exception:
                 pass

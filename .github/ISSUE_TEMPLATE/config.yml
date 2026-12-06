@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and discussion
+    url: https://github.com/itskaism/kronos-next/discussions
+    about: Ask how to use the model, prepare data or fine-tune it.
+  - name: Security vulnerability
+    url: https://github.com/itskaism/kronos-next/security/advisories/new
+    about: Report a vulnerability privately to the maintainers.

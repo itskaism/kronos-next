@@ -1,89 +1,77 @@
 #!/usr/bin/env python3
-"""
-Kronos Web UI startup script
-"""
+"""Kronos Web UI startup script."""
 
 import os
 import sys
-import subprocess
-import webbrowser
 import time
+import webbrowser
+
 
 def check_dependencies():
-    """Check if dependencies are installed"""
-    try:
-        import flask
-        import flask_cors
-        import pandas
-        import numpy
-        import plotly
-        print("✅ All dependencies installed")
-        return True
-    except ImportError as e:
-        print(f"❌ Missing dependency: {e}")
-        print("Please run: pip install -r requirements.txt")
+    """Check whether the required Web UI dependencies are installed."""
+    required_modules = ["flask", "pandas", "numpy", "plotly"]
+    if os.getenv('KRONOS_CORS_ORIGINS', '').strip():
+        required_modules.append("flask_cors")
+
+    missing = []
+    for module_name in required_modules:
+        try:
+            __import__(module_name)
+        except ImportError:
+            missing.append(module_name)
+
+    if missing:
+        print(f"Missing dependencies: {', '.join(missing)}")
+        print("Install them manually from webui/requirements.txt")
         return False
 
-def install_dependencies():
-    """Install dependencies"""
-    print("Installing dependencies...")
-    try:
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "-r", "requirements.txt"])
-        print("✅ Dependencies installation completed")
-        return True
-    except subprocess.CalledProcessError:
-        print("❌ Dependencies installation failed")
-        return False
+    print("All dependencies installed")
+    return True
+
 
 def main():
-    """Main function"""
-    print("🚀 Starting Kronos Web UI...")
+    """Start the local Web UI."""
+    print("Starting Kronos Web UI...")
     print("=" * 50)
-    
-    # Check dependencies
+
     if not check_dependencies():
-        print("\nAuto-install dependencies? (y/n): ", end="")
-        if input().lower() == 'y':
-            if not install_dependencies():
-                return
-        else:
-            print("Please manually install dependencies and retry")
-            return
-    
-    # Check model availability
+        sys.exit(1)
+
     try:
         sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        from model import Kronos, KronosTokenizer, KronosPredictor
-        print("✅ Kronos model library available")
-        model_available = True
+        from model import Kronos, KronosTokenizer, KronosPredictor  # noqa: F401
+        print("Kronos model library available")
     except ImportError:
-        print("⚠️  Kronos model library not available, will use simulated prediction")
-        model_available = False
-    
-    # Start Flask application
-    print("\n🌐 Starting Web server...")
-    
-    # Set environment variables
+        print("Kronos model library not available; simulated prediction mode will be used")
+
+    print("\nStarting Web server...")
+
     os.environ['FLASK_APP'] = 'app.py'
-    os.environ['FLASK_ENV'] = 'development'
-    
-    # Start server
+    os.environ.setdefault('FLASK_ENV', 'production')
+    host = os.getenv('KRONOS_WEBUI_HOST', '127.0.0.1')
+    port = int(os.getenv('KRONOS_WEBUI_PORT', '7070'))
+    debug = os.getenv('KRONOS_WEBUI_DEBUG', 'false').lower() in {'1', 'true', 'yes'}
+
     try:
         from app import app
-        print("✅ Web server started successfully!")
-        print(f"🌐 Access URL: http://localhost:7070")
-        print("💡 Tip: Press Ctrl+C to stop server")
-        
-        # Auto-open browser
-        time.sleep(2)
-        webbrowser.open('http://localhost:7070')
-        
-        # Start Flask application
-        app.run(debug=True, host='0.0.0.0', port=7070)
-        
+        print("Web server started successfully")
+        display_host = '127.0.0.1' if host == '0.0.0.0' else host
+        access_url = f"http://{display_host}:{port}"
+        print(f"Access URL: {access_url}")
+        print("Tip: Press Ctrl+C to stop the server")
+        print("Default bind is local-only. Set KRONOS_WEBUI_HOST=0.0.0.0 only on trusted networks.")
+
+        if os.getenv('KRONOS_WEBUI_OPEN_BROWSER', 'true').lower() not in {'0', 'false', 'no'}:
+            time.sleep(2)
+            webbrowser.open(access_url)
+
+        app.run(debug=debug, host=host, port=port)
+
     except Exception as e:
-        print(f"❌ Startup failed: {e}")
-        print("Please check if port 7070 is occupied")
+        print(f"Startup failed: {e}")
+        print("Check whether the configured port is already in use")
+        sys.exit(1)
+
 
 if __name__ == "__main__":
     main()

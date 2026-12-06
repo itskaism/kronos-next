@@ -1,7 +1,6 @@
 import os
 import sys
 import argparse
-import pickle
 from collections import defaultdict
 
 import numpy as np
@@ -23,6 +22,9 @@ from qlib.utils.time import Freq
 sys.path.append("../")
 from config import Config
 from model.kronos import Kronos, KronosTokenizer, auto_regressive_inference
+from kronos_ops.checkpoint_pairing import require_pair
+from finetune.qlib_signal import compute_raw_return_signals
+from finetune.qlib_frames import frames_path, load_frames, save_frames
 
 
 # =================================================================================
@@ -64,6 +66,14 @@ class QlibTestDataset(Dataset):
                     timestamp = df.iloc[i + self.config.lookback_window - 1]['datetime']
                     self.indices.append((symbol, i, timestamp))
 
+        if not self.indices:
+            longest = max((len(self.data[symbol]) for symbol in self.symbols), default=0)
+            raise ValueError(
+                f"Test split has no complete window: {len(self.symbols)} instrument(s), the longest with {longest} rows, "
+                f"but lookback_window + predict_window = {self.window_size} rows are needed. "
+                "Check test_time_range and the dataset dates in the config against the dates your Qlib data covers."
+            )
+
     def __len__(self) -> int:
         return len(self.indices)
 
@@ -80,13 +90,24 @@ class QlibTestDataset(Dataset):
         x = context_df[self.feature_list].values.astype(np.float32)
         x_stamp = context_df[self.time_feature_list].values.astype(np.float32)
         y_stamp = predict_df[self.time_feature_list].values.astype(np.float32)
+        close_index = self.feature_list.index('close')
+        last_close = np.float32(x[-1, close_index])
 
         # Instance-level normalization, consistent with training
         x_mean, x_std = np.mean(x, axis=0), np.std(x, axis=0)
         x = (x - x_mean) / (x_std + 1e-5)
         x = np.clip(x, -self.config.clip, self.config.clip)
 
-        return torch.from_numpy(x), torch.from_numpy(x_stamp), torch.from_numpy(y_stamp), symbol, timestamp
+        return (
+            torch.from_numpy(x),
+            torch.from_numpy(x_stamp),
+            torch.from_numpy(y_stamp),
+            torch.from_numpy(x_mean.astype(np.float32)),
+            torch.from_numpy(x_std.astype(np.float32)),
+            torch.tensor(last_close, dtype=torch.float32),
+            symbol,
+            timestamp,
+        )
 
 
 # =================================================================================
@@ -208,8 +229,9 @@ def load_models(config: dict) -> tuple[KronosTokenizer, Kronos]:
     """Loads the fine-tuned tokenizer and predictor model."""
     device = torch.device(config['device'])
     print(f"Loading models onto device: {device}...")
-    tokenizer = KronosTokenizer.from_pretrained(config['tokenizer_path']).to(device).eval()
-    model = Kronos.from_pretrained(config['model_path']).to(device).eval()
+    tokenizer = KronosTokenizer.from_pretrained(config['tokenizer_path'], strict=True).to(device).eval()
+    model = Kronos.from_pretrained(config['model_path'], strict=True).to(device).eval()
+    require_pair(model, tokenizer, model_source=config['model_path'], tokenizer_source=config['tokenizer_path'])
     return tokenizer, model
 
 
@@ -225,15 +247,18 @@ def collate_fn_for_inference(batch):
         A single tuple containing the batched data.
     """
     # Unzip the list of samples into separate lists for each data type
-    x, x_stamp, y_stamp, symbols, timestamps = zip(*batch)
+    x, x_stamp, y_stamp, x_mean, x_std, last_close, symbols, timestamps = zip(*batch)
 
     # Stack the tensors to create a batch
     x_batch = torch.stack(x, dim=0)
     x_stamp_batch = torch.stack(x_stamp, dim=0)
     y_stamp_batch = torch.stack(y_stamp, dim=0)
+    x_mean_batch = torch.stack(x_mean, dim=0)
+    x_std_batch = torch.stack(x_std, dim=0)
+    last_close_batch = torch.stack(last_close, dim=0)
 
     # Return the strings and timestamps as lists
-    return x_batch, x_stamp_batch, y_stamp_batch, list(symbols), list(timestamps)
+    return x_batch, x_stamp_batch, y_stamp_batch, x_mean_batch, x_std_batch, last_close_batch, list(symbols), list(timestamps)
 
 
 def generate_predictions(config: dict, test_data: dict) -> dict[str, pd.DataFrame]:
@@ -242,7 +267,7 @@ def generate_predictions(config: dict, test_data: dict) -> dict[str, pd.DataFram
 
     Args:
         config (dict): A dictionary containing inference parameters.
-        test_data (dict): The raw test data loaded from a pickle file.
+        test_data (dict): The raw test data read from the prepared test split.
 
     Returns:
         A dictionary where keys are signal types (e.g., 'mean', 'last') and
@@ -252,7 +277,8 @@ def generate_predictions(config: dict, test_data: dict) -> dict[str, pd.DataFram
     device = torch.device(config['device'])
 
     # Use the Dataset and DataLoader for efficient batching and processing
-    dataset = QlibTestDataset(data=test_data, config=Config())
+    test_config = Config()
+    dataset = QlibTestDataset(data=test_data, config=test_config)
     loader = DataLoader(
         dataset,
         batch_size=config['batch_size'] // config['sample_count'],
@@ -262,24 +288,24 @@ def generate_predictions(config: dict, test_data: dict) -> dict[str, pd.DataFram
     )
 
     results = defaultdict(list)
+    close_index = test_config.feature_list.index('close')
+
     with torch.no_grad():
-        for x, x_stamp, y_stamp, symbols, timestamps in tqdm(loader, desc="Inference"):
+        for x, x_stamp, y_stamp, x_mean, x_std, last_close, symbols, timestamps in tqdm(loader, desc="Inference"):
             preds = auto_regressive_inference(
                 tokenizer, model, x.to(device), x_stamp.to(device), y_stamp.to(device),
                 max_context=config['max_context'], pred_len=config['pred_len'], clip=config['clip'],
                 T=config['T'], top_k=config['top_k'], top_p=config['top_p'], sample_count=config['sample_count']
             )
-            # You can try commenting on this line to keep the history data
-            preds = preds[:, -config['pred_len']:, :]
 
-            # The 'close' price is at index 3 in `feature_list`
-            last_day_close = x[:, -1, 3].numpy()
-            signals = {
-                'last': preds[:, -1, 3] - last_day_close,
-                'mean': np.mean(preds[:, :, 3], axis=1) - last_day_close,
-                'max': np.max(preds[:, :, 3], axis=1) - last_day_close,
-                'min': np.min(preds[:, :, 3], axis=1) - last_day_close,
-            }
+            signals = compute_raw_return_signals(
+                preds=preds,
+                x=x.cpu().numpy(),
+                x_mean=x_mean.cpu().numpy(),
+                x_std=x_std.cpu().numpy(),
+                close_index=close_index,
+                last_close=last_close.cpu().numpy(),
+            )
 
             for i in range(len(symbols)):
                 for sig_type, sig_values in signals.items():
@@ -332,10 +358,9 @@ def main():
     print("-" * 35)
 
     # --- 2. Load Data ---
-    test_data_path = os.path.join(run_config['data_path'], "test_data.pkl")
+    test_data_path = frames_path(run_config['data_path'], "test_data")
     print(f"Loading test data from {test_data_path}...")
-    with open(test_data_path, 'rb') as f:
-        test_data = pickle.load(f)
+    test_data = load_frames(test_data_path)
     print(test_data)
     # --- 3. Generate Predictions ---
     model_preds = generate_predictions(run_config, test_data)
@@ -343,14 +368,12 @@ def main():
     # --- 4. Save Predictions ---
     save_dir = os.path.join(run_config['result_save_path'], run_config['result_name'])
     os.makedirs(save_dir, exist_ok=True)
-    predictions_file = os.path.join(save_dir, "predictions.pkl")
+    predictions_file = os.path.join(save_dir, "predictions.npz")
     print(f"Saving prediction signals to {predictions_file}...")
-    with open(predictions_file, 'wb') as f:
-        pickle.dump(model_preds, f)
+    save_frames(predictions_file, model_preds)
 
     # --- 5. Run Backtesting ---
-    with open(predictions_file, 'rb') as f:
-        model_preds = pickle.load(f)
+    model_preds = load_frames(predictions_file)
 
     backtester = QlibBacktest(base_config)
     backtester.run_and_plot_results(model_preds)
@@ -358,5 +381,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-
-

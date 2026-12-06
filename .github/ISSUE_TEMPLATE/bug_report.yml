@@ -1,0 +1,88 @@
+name: Bug report
+description: Something in kronos-next crashes, raises a wrong error or returns wrong values.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for defects in the code. Usage questions belong in
+        [Discussions](https://github.com/itskaism/kronos-next/discussions), and
+        reports about forecast quality use the evaluation report form.
+        Report security problems privately as described in SECURITY.md.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Include the full error message and traceback, if any.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: A minimal script or command sequence. Use synthetic or public data where you can.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: Ubuntu 24.04, macOS 15, Windows 11 with WSL2, ...
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      placeholder: "3.12.7"
+    validations:
+      required: true
+  - type: input
+    id: torch
+    attributes:
+      label: PyTorch version
+      description: Output of `python -c "import torch; print(torch.__version__)"`.
+    validations:
+      required: true
+  - type: dropdown
+    id: cuda
+    attributes:
+      label: CUDA in use
+      options:
+        - "Yes"
+        - "No"
+    validations:
+      required: true
+  - type: input
+    id: checkpoint
+    attributes:
+      label: Checkpoint
+      description: Hugging Face IDs or a description of your local checkpoint.
+      placeholder: NeoQuasar/Kronos-small with NeoQuasar/Kronos-Tokenizer-base
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend
+      options:
+        - PyTorch
+        - ONNX
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: kronos-next commit
+      description: Output of `git rev-parse --short HEAD`.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else

@@ -2,15 +2,41 @@ import numpy as np
 import pandas as pd
 import torch
 from huggingface_hub import PyTorchModelHubMixin
-import sys
+import hashlib
+import inspect
+import json
+import secrets
+
+from model.forecast import ForecastResult, COLUMNS
 
 from tqdm import trange
 
-sys.path.append("../")
 from model.module import *
+from model.timeframes import TIMEFRAME_NAMES, TIMEFRAME_IDS, validate_timeframes, timeframe_id
 
 
-class KronosTokenizer(nn.Module, PyTorchModelHubMixin):
+class _CheckpointConfigRequired:
+    """Refuse to build a model when the checkpoint's config.json was not found or belongs to another class.
+
+    Without this the hub mixin calls the class with no settings, and a missing or wrong path ends in
+    "__init__() missing 16 required positional arguments".
+    """
+
+    @classmethod
+    def _from_pretrained(cls, *, model_id, **kwargs):
+        missing = [name for name, parameter in inspect.signature(cls.__init__).parameters.items()
+                   if name != "self" and parameter.default is parameter.empty
+                   and parameter.kind in (parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY)
+                   and name not in kwargs]
+        if missing:
+            raise FileNotFoundError(
+                f"{cls.__name__}: no usable config.json for {model_id!r} (settings not found: {', '.join(missing)}). "
+                "The checkpoint was not downloaded, the path is wrong, or it belongs to another class; "
+                "pass a directory that holds config.json and model.safetensors of this class.")
+        return super()._from_pretrained(model_id=model_id, **kwargs)
+
+
+class KronosTokenizer(_CheckpointConfigRequired, nn.Module, PyTorchModelHubMixin):
     """
     KronosTokenizer module for tokenizing input data using a hybrid quantization approach.
 
@@ -126,9 +152,10 @@ class KronosTokenizer(nn.Module, PyTorchModelHubMixin):
         if half:
             x1 = x[0] # Assuming x is a tuple of indices if half is True
             x2 = x[1]
-            mask = 2 ** torch.arange(self.codebook_dim//2, device=x1.device, dtype=torch.long) # Create a mask for bit extraction
-            x1 = (x1.unsqueeze(-1) & mask) != 0 # Extract bits for the first half
-            x2 = (x2.unsqueeze(-1) & mask) != 0 # Extract bits for the second half
+            mask1 = 2 ** torch.arange(self.s1_bits, device=x1.device, dtype=torch.long) # Create a mask for s1 bit extraction
+            mask2 = 2 ** torch.arange(self.s2_bits, device=x2.device, dtype=torch.long) # Create a mask for s2 bit extraction
+            x1 = (x1.unsqueeze(-1) & mask1) != 0 # Extract bits for the first half
+            x2 = (x2.unsqueeze(-1) & mask2) != 0 # Extract bits for the second half
             x = torch.cat([x1, x2], dim=-1) # Concatenate the bit representations
         else:
             mask = 2 ** torch.arange(self.codebook_dim, device=x.device, dtype=torch.long) # Create a mask for bit extraction
@@ -177,7 +204,7 @@ class KronosTokenizer(nn.Module, PyTorchModelHubMixin):
         return z
 
 
-class Kronos(nn.Module, PyTorchModelHubMixin):
+class Kronos(_CheckpointConfigRequired, nn.Module, PyTorchModelHubMixin):
     """
     Kronos Model.
 
@@ -193,9 +220,11 @@ class Kronos(nn.Module, PyTorchModelHubMixin):
         resid_dropout_p (float): Dropout probability for residual connections.
         token_dropout_p (float): Dropout probability for token embeddings.
         learn_te (bool): Whether to use learnable temporal embeddings.
+        timeframes (list or tuple): Supported canonical timeframe names. Empty keeps
+            the pretrained five-column stamp contract; enabled models require six.
     """
 
-    def __init__(self, s1_bits, s2_bits, n_layers, d_model, n_heads, ff_dim, ffn_dropout_p, attn_dropout_p, resid_dropout_p, token_dropout_p, learn_te):
+    def __init__(self, s1_bits, s2_bits, n_layers, d_model, n_heads, ff_dim, ffn_dropout_p, attn_dropout_p, resid_dropout_p, token_dropout_p, learn_te, timeframes=()):
         super().__init__()
         self.s1_bits = s1_bits
         self.s2_bits = s2_bits
@@ -221,6 +250,64 @@ class Kronos(nn.Module, PyTorchModelHubMixin):
         self.dep_layer = DependencyAwareLayer(self.d_model)
         self.head = DualHead(self.s1_bits, self.s2_bits, self.d_model)
         self.apply(self._init_weights)
+        self.timeframes = ()
+        if timeframes:
+            self.configure_timeframes(timeframes)
+        else:
+            validate_timeframes(timeframes)
+
+    def configure_timeframes(self, names):
+        """Enable one shared model with zero-initialized canonical conditioning."""
+        names = validate_timeframes(names)
+        if not names:
+            raise ValueError("configure_timeframes requires at least one timeframe")
+        if self.timeframes:
+            if names != self.timeframes:
+                raise ValueError("Cannot change the configured timeframe selection")
+            return self
+        if hasattr(self, "_adapter_lineage"):
+            raise ValueError("Configure timeframes before injecting adapters")
+        reference = self.embedding.emb_s1.weight
+        # _weight avoids a random initializer: enabling conditioning preserves RNG
+        # state as well as all pretrained weights and initial numerical behavior.
+        self.timeframe_embedding = nn.Embedding(
+            len(TIMEFRAME_NAMES), self.d_model,
+            _weight=reference.new_zeros(len(TIMEFRAME_NAMES), self.d_model))
+        self.timeframes = names
+        self.conditioning_identity = json.dumps(
+            {"registry": dict(TIMEFRAME_IDS), "timeframes": list(names)},
+            sort_keys=True, separators=(",", ":"))
+        self._hub_mixin_config = dict(getattr(self, "_hub_mixin_config", None) or {})
+        self._hub_mixin_config["timeframes"] = list(names)
+        return self
+
+    def validate_timeframe_stamps(self, stamp):
+        """Reject absent, fractional, unsupported or mixed per-series identities."""
+        if stamp is None or stamp.ndim != 3 or stamp.shape[-1] != 6 or stamp.shape[1] == 0:
+            raise ValueError("Conditioned model requires [B,L,6] stamps with timeframe identity")
+        ids = stamp[..., 5]
+        if not torch.isfinite(ids).all() or not (ids == ids.round()).all():
+            raise ValueError("Timeframe IDs must be finite canonical integers")
+        supported = torch.zeros_like(ids, dtype=torch.bool)
+        for name in self.timeframes:
+            supported |= ids == TIMEFRAME_IDS[name]
+        if not supported.all():
+            raise ValueError("Timeframe ID is not supported by this conditioned model")
+        if not (ids == ids[:, :1]).all():
+            raise ValueError("Each series must contain one consistent timeframe identity")
+        return ids.long()
+
+    def _add_temporal_embedding(self, x, stamp):
+        if self.timeframes:
+            ids = self.validate_timeframe_stamps(stamp)
+            if stamp.shape[:2] != x.shape[:2]:
+                raise ValueError("Temporal stamps must match token batch and sequence")
+            return x + self.time_emb(stamp[..., :5]) + self.timeframe_embedding(ids)
+        if stamp is not None:
+            if stamp.ndim != 3 or stamp.shape[-1] != 5 or stamp.shape[:2] != x.shape[:2]:
+                raise ValueError("Legacy model requires [B,L,5] temporal stamps")
+            return x + self.time_emb(stamp)
+        return x
 
     def _init_weights(self, module):
 
@@ -241,7 +328,8 @@ class Kronos(nn.Module, PyTorchModelHubMixin):
         Args:
             s1_ids (torch.Tensor): Input tensor of s1 token IDs. Shape: [batch_size, seq_len]
             s2_ids (torch.Tensor): Input tensor of s2 token IDs. Shape: [batch_size, seq_len]
-            stamp (torch.Tensor, optional): Temporal stamp tensor. Shape: [batch_size, seq_len]. Defaults to None.
+            stamp (torch.Tensor, optional): [B,L,5] calendar fields, or required [B,L,6]
+                with canonical timeframe ID last for a conditioned model.
             padding_mask (torch.Tensor, optional): Mask for padding tokens. Shape: [batch_size, seq_len]. Defaults to None.
             use_teacher_forcing (bool, optional): Whether to use teacher forcing for s1 decoding. Defaults to False.
             s1_targets (torch.Tensor, optional): Target s1 token IDs for teacher forcing. Shape: [batch_size, seq_len]. Defaults to None.
@@ -252,9 +340,7 @@ class Kronos(nn.Module, PyTorchModelHubMixin):
                 - s2_logits: Logits for s2 token predictions, conditioned on s1. Shape: [batch_size, seq_len, s2_vocab_size]
         """
         x = self.embedding([s1_ids, s2_ids])
-        if stamp is not None:
-            time_embedding = self.time_emb(stamp)
-            x = x + time_embedding
+        x = self._add_temporal_embedding(x, stamp)
         x = self.token_drop(x)
 
         for layer in self.transformer:
@@ -285,7 +371,8 @@ class Kronos(nn.Module, PyTorchModelHubMixin):
         Args:
             s1_ids (torch.Tensor): Input tensor of s1 token IDs. Shape: [batch_size, seq_len]
             s2_ids (torch.Tensor): Input tensor of s2 token IDs. Shape: [batch_size, seq_len]
-            stamp (torch.Tensor, optional): Temporal stamp tensor. Shape: [batch_size, seq_len]. Defaults to None.
+            stamp (torch.Tensor, optional): [B,L,5] calendar fields, or required [B,L,6]
+                with canonical timeframe ID last for a conditioned model.
             padding_mask (torch.Tensor, optional): Mask for padding tokens. Shape: [batch_size, seq_len]. Defaults to None.
 
         Returns:
@@ -294,9 +381,7 @@ class Kronos(nn.Module, PyTorchModelHubMixin):
                 - context: Context representation from the Transformer. Shape: [batch_size, seq_len, d_model]
         """
         x = self.embedding([s1_ids, s2_ids])
-        if stamp is not None:
-            time_embedding = self.time_emb(stamp)
-            x = x + time_embedding
+        x = self._add_temporal_embedding(x, stamp)
         x = self.token_drop(x)
 
         for layer in self.transformer:
@@ -317,21 +402,61 @@ class Kronos(nn.Module, PyTorchModelHubMixin):
         Args:
             context (torch.Tensor): Context representation from the transformer (output of decode_s1).
                                      Shape: [batch_size, seq_len, d_model]
-            s1_ids (torch.Tensor): Input tensor of s1 token IDs. Shape: [batch_size, seq_len]
+            s1_ids (torch.Tensor): Tokens for the context suffix. Shape: [batch_size, query_len], query_len <= seq_len.
             padding_mask (torch.Tensor, optional): Mask for padding tokens. Shape: [batch_size, seq_len]. Defaults to None.
 
         Returns:
-            torch.Tensor: s2 logits. Shape: [batch_size, seq_len, s2_vocab_size]
+            torch.Tensor: s2 logits. Shape: [batch_size, query_len, s2_vocab_size]
         """
         sibling_embed = self.embedding.emb_s1(s1_ids)
         x2 = self.dep_layer(context, sibling_embed, key_padding_mask=padding_mask)
         return self.head.cond_forward(x2)
 
+    supports_kv_cache = True
+    backend = "torch"
+
+    def decode_s1_last(self, s1_ids, s2_ids, stamp=None):
+        """Project only the final row while preserving the full s2 context."""
+        x = self.embedding([s1_ids, s2_ids])
+        x = self._add_temporal_embedding(x, stamp)
+        x = self.token_drop(x)
+        for layer in self.transformer:
+            x = layer(x)
+        x = self.norm(x)
+        return self.head(x[:, -1:]), x
+
+    def decode_s1_cached(self, s1_ids, s2_ids, stamp, cache, capacity):
+        """Prefill or append; cache belongs exclusively to the current request."""
+        if self.training:
+            raise ValueError("KV caching requires eval mode.")
+        x = self.embedding([s1_ids, s2_ids])
+        x = self._add_temporal_embedding(x, stamp)
+        if cache is None:
+            cache = {"layers": [None] * len(self.transformer), "length": 0}
+            if self.timeframes:
+                cache["timeframe_ids"] = stamp[:, 0, 5].clone()
+        elif self.timeframes:
+            identities = cache.get("timeframe_ids")
+            if identities is None or identities.shape != stamp[:, 0, 5].shape or not torch.equal(identities, stamp[:, 0, 5]):
+                raise ValueError("KV cache timeframe identity mismatch")
+        start = cache["length"]
+        end = start + x.shape[1]
+        if end > capacity:
+            raise ValueError("KV cache cannot slide.")
+        for i, layer in enumerate(self.transformer):
+            x, cache["layers"][i] = layer.forward_cached(x, cache["layers"][i], capacity)
+        x = self.norm(x)
+        if "context" not in cache:
+            cache["context"] = x.new_empty(x.shape[0], capacity, x.shape[-1])
+        cache["context"][:, start:end] = x
+        cache["length"] = end
+        return self.head(x[:, -1:]), cache["context"][:, :end], cache
+
 
 def top_k_top_p_filtering(
         logits,
-        top_k: int = 0,
-        top_p: float = 1.0,
+        top_k: int | None = 0,
+        top_p: float | None = 1.0,
         filter_value: float = -float("Inf"),
         min_tokens_to_keep: int = 1,
 ):
@@ -344,15 +469,18 @@ def top_k_top_p_filtering(
         Make sure we keep at least min_tokens_to_keep per batch example in the output
     From: https://gist.github.com/thomwolf/1a5a29f6962089e871b94cbd09daf317
     """
+    top_k = 0 if top_k is None else top_k
+    top_p = 1.0 if top_p is None else top_p
+    filtered_logits = logits.clone()
+
     if top_k > 0:
-        top_k = min(max(top_k, min_tokens_to_keep), logits.size(-1))  # Safety check
+        top_k = min(max(top_k, min_tokens_to_keep), filtered_logits.size(-1))  # Safety check
         # Remove all tokens with a probability less than the last token of the top-k
-        indices_to_remove = logits < torch.topk(logits, top_k)[0][..., -1, None]
-        logits[indices_to_remove] = filter_value
-        return logits
+        indices_to_remove = filtered_logits < torch.topk(filtered_logits, top_k)[0][..., -1, None]
+        filtered_logits.masked_fill_(indices_to_remove, filter_value)
 
     if top_p < 1.0:
-        sorted_logits, sorted_indices = torch.sort(logits, descending=True)
+        sorted_logits, sorted_indices = torch.sort(filtered_logits, descending=True)
         cumulative_probs = torch.cumsum(F.softmax(sorted_logits, dim=-1), dim=-1)
 
         # Remove tokens with cumulative probability above the threshold (token with 0 are kept)
@@ -366,110 +494,190 @@ def top_k_top_p_filtering(
 
         # scatter sorted tensors to original indexing
         indices_to_remove = sorted_indices_to_remove.scatter(1, sorted_indices, sorted_indices_to_remove)
-        logits[indices_to_remove] = filter_value
-        return logits
+        filtered_logits.masked_fill_(indices_to_remove, filter_value)
+
+    return filtered_logits
 
 
-def sample_from_logits(logits, temperature=1.0, top_k=None, top_p=None, sample_logits=True):
-    logits = logits / temperature
-    if top_k is not None or top_p is not None:
-        if top_k > 0 or top_p < 1.0:
-            logits = top_k_top_p_filtering(logits, top_k=top_k, top_p=top_p)
+def sample_from_logits(logits, temperature=1.0, top_k=None, top_p=None, sample_logits=True, generator=None):
+    top_k = 0 if top_k is None else top_k
+    top_p = 1.0 if top_p is None else top_p
+    if temperature != 1.0:  # dividing by one is exact, so it is skipped
+        logits = logits / temperature
+    if top_k > 0 or top_p < 1.0:
+        logits = top_k_top_p_filtering(logits, top_k=top_k, top_p=top_p)
 
     probs = F.softmax(logits, dim=-1)
 
     if not sample_logits:
         _, x = torch.topk(probs, k=1, dim=-1)
     else:
-        x = torch.multinomial(probs, num_samples=1)
+        # MPS has no device-local Generator; keep its sampling stream on CPU.
+        sample_probs = probs if generator is None or generator.device.type == probs.device.type else probs.cpu()
+        x = torch.multinomial(sample_probs, num_samples=1, generator=generator).to(probs.device)
 
     return x
 
 
-def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context, pred_len, clip=5, T=1.0, top_k=0, top_p=0.99, sample_count=5, verbose=False):
+def enforce_ohlc_invariants(preds, open_idx=0, high_idx=1, low_idx=2, close_idx=3, volume_idx=4, amount_idx=5):
+    """Project decoded predictions onto basic OHLCV validity constraints."""
+    preds = np.array(preds, copy=True)
+    open_values = preds[..., open_idx]
+    high_values = preds[..., high_idx]
+    low_values = preds[..., low_idx]
+    close_values = preds[..., close_idx]
+
+    preds[..., high_idx] = np.maximum.reduce([high_values, open_values, close_values])
+    preds[..., low_idx] = np.minimum.reduce([low_values, open_values, close_values])
+
+    if volume_idx is not None and preds.shape[-1] > volume_idx:
+        preds[..., volume_idx] = np.maximum(preds[..., volume_idx], 0.0)
+    if amount_idx is not None and preds.shape[-1] > amount_idx:
+        preds[..., amount_idx] = np.maximum(preds[..., amount_idx], 0.0)
+    return preds
+
+
+def _validate_request(batch, history, horizon, samples, context, T, top_k, top_p):
+    for name, value in (("batch", batch), ("history", history), ("pred_len", horizon),
+                        ("sample_count", samples), ("max_context", context)):
+        if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value <= 0:
+            raise ValueError(f"{name} must be a positive integer.")
+    if not np.isfinite(T) or T <= 0:
+        raise ValueError("T must be finite and positive.")
+    if isinstance(top_k, bool) or not isinstance(top_k, (int, np.integer)) or top_k < 0:
+        raise ValueError("top_k must be a nonnegative integer.")
+    if not np.isfinite(top_p) or not 0 < top_p <= 1:
+        raise ValueError("top_p must be in (0, 1].")
+    batch, history, horizon, samples, context = map(int, (batch, history, horizon, samples, context))
+    # Explicit request bound, independent of available RAM/device memory.
+    if batch * samples * (history + horizon + context) > 2_000_000:
+        raise ValueError("Forecast request exceeds the 2,000,000 token-slot allocation bound.")
+    return batch, history, horizon, samples, context
+
+
+def _request_seed(seed):
+    if seed is None:
+        return secrets.randbits(63)
+    if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or not 0 <= seed < 2**63:
+        raise ValueError("seed must be an integer in [0, 2**63).")
+    return int(seed)
+
+
+FORECAST_WORKSPACE_BOUND = 2**30
+
+
+def forecast_workspace_bytes(model, tokenizer, *, batch, sample_count, max_context, history):
+    """Estimated explicit KV/context/workspace bytes before encoding and sample expansion.
+
+    Vendor attention kernels may still require additional temporary workspace.
+    """
+    width = int(getattr(model, "d_model", 1024))
+    layers = int(getattr(model, "n_layers", 12))
+    estimate = batch * sample_count * max_context * width * (2 * layers + 8) * 4
+    return estimate + batch * history * int(getattr(tokenizer, "d_model", 1024)) * 32
+
+
+def max_forecast_batch(model, tokenizer, *, sample_count, max_context, history, limit=64):
+    """Largest series count per request that stays inside the workspace bound."""
+    for batch in range(int(limit), 0, -1):
+        if forecast_workspace_bytes(model, tokenizer, batch=batch, sample_count=sample_count,
+                                    max_context=max_context, history=history) <= FORECAST_WORKSPACE_BOUND:
+            return batch
+    raise ValueError("A single series already exceeds the 1 GiB estimated workspace bound.")
+
+
+def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context, pred_len,
+                              clip=5, T=1.0, top_k=0, top_p=0.99, sample_count=5,
+                              verbose=False, seed=None, use_cache=False):
+    """Return raw [B,N,H,F]; append-only KV caching is explicitly opt-in."""
+    if x.ndim != 3 or x.shape[-1] != 6:
+        raise ValueError("x must have shape [B,L,6].")
+    batch, history, _ = x.shape
+    batch, history, pred_len, sample_count, max_context = _validate_request(
+        batch, history, pred_len, sample_count, max_context, T, top_k, top_p)
+    stamp_width = 6 if getattr(model, "timeframes", ()) else 5
+    if x_stamp.shape != (batch, history, stamp_width) or y_stamp.shape != (batch, pred_len, stamp_width):
+        raise ValueError("Timestamp feature shapes must match context, horizon and model conditioning.")
+    if stamp_width == 6:
+        model.validate_timeframe_stamps(x_stamp)
+        model.validate_timeframe_stamps(y_stamp)
+        if not torch.equal(x_stamp[:, 0, 5], y_stamp[:, 0, 5]):
+            raise ValueError("Context and forecast timeframe identities must match")
+    if not np.isfinite(clip) or clip <= 0:
+        raise ValueError("clip must be finite and positive.")
+    if forecast_workspace_bytes(model, tokenizer, batch=batch, sample_count=sample_count,
+                                max_context=max_context, history=history) > FORECAST_WORKSPACE_BOUND:
+        raise ValueError("Forecast request exceeds the 1 GiB estimated workspace bound.")
+    generator = torch.Generator(device=x.device if x.device.type != "mps" else "cpu").manual_seed(_request_seed(seed))
     with torch.no_grad():
-        x = torch.clip(x, -clip, clip)
-
-        device = x.device
-        x = x.unsqueeze(1).repeat(1, sample_count, 1, 1).reshape(-1, x.size(1), x.size(2)).to(device)
-        x_stamp = x_stamp.unsqueeze(1).repeat(1, sample_count, 1, 1).reshape(-1, x_stamp.size(1), x_stamp.size(2)).to(device)
-        y_stamp = y_stamp.unsqueeze(1).repeat(1, sample_count, 1, 1).reshape(-1, y_stamp.size(1), y_stamp.size(2)).to(device)
-
-        x_token = tokenizer.encode(x, half=True)
-        
-        initial_seq_len = x.size(1)
-        batch_size = x_token[0].size(0)
-        total_seq_len = initial_seq_len + pred_len
-        full_stamp = torch.cat([x_stamp, y_stamp], dim=1)
-
-        generated_pre = x_token[0].new_empty(batch_size, pred_len)
-        generated_post = x_token[1].new_empty(batch_size, pred_len)
-
-        pre_buffer = x_token[0].new_zeros(batch_size, max_context)
-        post_buffer = x_token[1].new_zeros(batch_size, max_context)
-        buffer_len = min(initial_seq_len, max_context)
-        if buffer_len > 0:
-            start_idx = max(0, initial_seq_len - max_context)
-            pre_buffer[:, :buffer_len] = x_token[0][:, start_idx:start_idx + buffer_len]
-            post_buffer[:, :buffer_len] = x_token[1][:, start_idx:start_idx + buffer_len]
-
-        if verbose:
-            ran = trange
+        # Encoding and first prefill are identical across samples in eval mode.
+        pre, post = tokenizer.encode(x.clamp(-clip, clip), half=True)
+        initial_pre, initial_post = pre, post
+        pre = pre.repeat_interleave(sample_count, dim=0)
+        post = post.repeat_interleave(sample_count, dim=0)
+        total = history + pred_len
+        full_pre = pre.new_empty(batch * sample_count, total)
+        full_post = post.new_empty(batch * sample_count, total)
+        full_pre[:, :history], full_post[:, :history] = pre, post
+        stamps = torch.cat([x_stamp, y_stamp], dim=1).repeat_interleave(sample_count, dim=0)
+        cache = None
+        cached = use_cache and getattr(model, "supports_kv_cache", False)
+        for i in (trange(pred_len) if verbose else range(pred_len)):
+            end = history + i
+            start = max(0, end - max_context)
+            if cached and i == 0:
+                logits, context, cache = model.decode_s1_cached(
+                    initial_pre[:, start:], initial_post[:, start:], x_stamp[:, start:],
+                    None, max_context)
+                logits = logits.repeat_interleave(sample_count, dim=0)
+                if sample_count > 1:
+                    if "timeframe_ids" in cache:
+                        cache["timeframe_ids"] = cache["timeframe_ids"].repeat_interleave(sample_count)
+                    length = cache["length"]
+                    old_context = cache["context"]
+                    expanded = old_context.new_empty(batch * sample_count, max_context, old_context.shape[-1])
+                    expanded[:, :length] = old_context[:, :length].repeat_interleave(sample_count, dim=0)
+                    cache["context"] = expanded
+                    for layer_cache in cache["layers"]:
+                        for key in ("key", "value"):
+                            old = layer_cache[key]
+                            expanded = old.new_empty(batch * sample_count, *old.shape[1:])
+                            expanded[:, :, :length] = old[:, :, :length].repeat_interleave(sample_count, dim=0)
+                            layer_cache[key] = expanded
+                context = cache["context"][:, :cache["length"]]
+            elif cached and end <= max_context:
+                logits, context, cache = model.decode_s1_cached(
+                    full_pre[:, end-1:end], full_post[:, end-1:end], stamps[:, end-1:end],
+                    cache, max_context)
+            else:
+                # Dropping tokens changes all hidden states and RoPE origins.
+                # Never trim/reuse KV once the context window slides.
+                cache = None
+                decode = getattr(model, "decode_s1_last", model.decode_s1)
+                logits, context = decode(full_pre[:, start:end], full_post[:, start:end], stamps[:, start:end])
+            sample_pre = sample_from_logits(logits[:, -1], T, top_k, top_p, generator=generator)
+            logits_post = model.decode_s2(context, sample_pre)
+            sample_post = sample_from_logits(logits_post[:, -1], T, top_k, top_p, generator=generator)
+            full_pre[:, end] = sample_pre[:, 0]
+            full_post[:, end] = sample_post[:, 0]
+        if pred_len <= max_context:
+            start = max(0, total - max_context)
+            z = tokenizer.decode([full_pre[:, start:], full_post[:, start:]], half=True)[:, -pred_len:]
         else:
-            ran = range
-        for i in ran(pred_len):
-            current_seq_len = initial_seq_len + i
-            window_len = min(current_seq_len, max_context)
-
-            if current_seq_len <= max_context:
-                input_tokens = [
-                    pre_buffer[:, :window_len],
-                    post_buffer[:, :window_len]
-                ]
-            else:
-                input_tokens = [pre_buffer, post_buffer]
-
-            context_end = current_seq_len
-            context_start = max(0, context_end - max_context)
-            current_stamp = full_stamp[:, context_start:context_end, :].contiguous()
-
-            s1_logits, context = model.decode_s1(input_tokens[0], input_tokens[1], current_stamp)
-            s1_logits = s1_logits[:, -1, :]
-            sample_pre = sample_from_logits(s1_logits, temperature=T, top_k=top_k, top_p=top_p, sample_logits=True)
-
-            s2_logits = model.decode_s2(context, sample_pre)
-            s2_logits = s2_logits[:, -1, :]
-            sample_post = sample_from_logits(s2_logits, temperature=T, top_k=top_k, top_p=top_p, sample_logits=True)
-
-            generated_pre[:, i] = sample_pre.squeeze(-1)
-            generated_post[:, i] = sample_post.squeeze(-1)
-
-            if current_seq_len < max_context:
-                pre_buffer[:, current_seq_len] = sample_pre.squeeze(-1)
-                post_buffer[:, current_seq_len] = sample_post.squeeze(-1)
-            else:
-                pre_buffer.copy_(torch.roll(pre_buffer, shifts=-1, dims=1))
-                post_buffer.copy_(torch.roll(post_buffer, shifts=-1, dims=1))
-                pre_buffer[:, -1] = sample_pre.squeeze(-1)
-                post_buffer[:, -1] = sample_post.squeeze(-1)
-
-        full_pre = torch.cat([x_token[0], generated_pre], dim=1)
-        full_post = torch.cat([x_token[1], generated_post], dim=1)
-
-        context_start = max(0, total_seq_len - max_context)
-        input_tokens = [
-            full_pre[:, context_start:total_seq_len].contiguous(),
-            full_post[:, context_start:total_seq_len].contiguous()
-        ]
-        z = tokenizer.decode(input_tokens, half=True)
-        z = z.reshape(-1, sample_count, z.size(1), z.size(2))
-        preds = z.cpu().numpy()
-        preds = np.mean(preds, axis=1)
-
-        return preds
+            z = None
+            for i in range(pred_len):
+                end = history + i + 1
+                start = max(0, end - max_context)
+                decoded = tokenizer.decode([full_pre[:, start:end], full_post[:, start:end]], half=True)
+                if z is None:
+                    z = decoded.new_empty(batch * sample_count, pred_len, decoded.shape[-1])
+                z[:, i] = decoded[:, -1]
+        return z.reshape(batch, sample_count, pred_len, z.shape[-1]).cpu().numpy()
 
 
 def calc_time_stamps(x_timestamp):
+    if isinstance(x_timestamp, pd.DatetimeIndex):
+        x_timestamp = pd.Series(x_timestamp)
     time_df = pd.DataFrame()
     time_df['minute'] = x_timestamp.dt.minute
     time_df['hour'] = x_timestamp.dt.hour
@@ -484,8 +692,11 @@ class KronosPredictor:
     def __init__(self, model, tokenizer, device=None, max_context=512, clip=5):
         self.tokenizer = tokenizer
         self.model = model
-        self.max_context = max_context
-        self.clip = clip
+        _validate_request(1, 1, 1, 1, max_context, 1.0, 0, 1.0)
+        if not np.isfinite(clip) or clip <= 0:
+            raise ValueError("clip must be finite and positive.")
+        self.max_context = int(max_context)
+        self.clip = float(clip)
         self.price_cols = ['open', 'high', 'low', 'close']
         self.vol_col = 'volume'
         self.amt_vol = 'amount'
@@ -501,162 +712,221 @@ class KronosPredictor:
                 device = "cpu"
         
         self.device = device
+        self._pinned_checkpoints = None
 
         self.tokenizer = self.tokenizer.to(self.device)
         self.model = self.model.to(self.device)
 
-    def generate(self, x, x_stamp, y_stamp, pred_len, T, top_k, top_p, sample_count, verbose):
+    def pin_checkpoint_identity(self):
+        """Hash the current weights once for a batch of forecasts over immutable weights.
 
-        x_tensor = torch.from_numpy(np.array(x).astype(np.float32)).to(self.device)
-        x_stamp_tensor = torch.from_numpy(np.array(x_stamp).astype(np.float32)).to(self.device)
-        y_stamp_tensor = torch.from_numpy(np.array(y_stamp).astype(np.float32)).to(self.device)
-
-        preds = auto_regressive_inference(self.tokenizer, self.model, x_tensor, x_stamp_tensor, y_stamp_tensor, self.max_context, pred_len,
-                                          self.clip, T, top_k, top_p, sample_count, verbose)
-        preds = preds[:, -pred_len:, :]
-        return preds
-
-    def predict(self, df, x_timestamp, y_timestamp, pred_len, T=1.0, top_k=0, top_p=0.9, sample_count=1, verbose=True):
-
-        if not isinstance(df, pd.DataFrame):
-            raise ValueError("Input must be a pandas DataFrame.")
-
-        if not all(col in df.columns for col in self.price_cols):
-            raise ValueError(f"Price columns {self.price_cols} not found in DataFrame.")
-
-        df = df.copy()
-        if self.vol_col not in df.columns:
-            df[self.vol_col] = 0.0  # Fill missing volume with zeros
-            df[self.amt_vol] = 0.0  # Fill missing amount with zeros
-        if self.amt_vol not in df.columns and self.vol_col in df.columns:
-            df[self.amt_vol] = df[self.vol_col] * df[self.price_cols].mean(axis=1)
-
-        if df[self.price_cols + [self.vol_col, self.amt_vol]].isnull().values.any():
-            raise ValueError("Input DataFrame contains NaN values in price or volume columns.")
-
-        x_time_df = calc_time_stamps(x_timestamp)
-        y_time_df = calc_time_stamps(y_timestamp)
-
-        x = df[self.price_cols + [self.vol_col, self.amt_vol]].values.astype(np.float32)
-        x_stamp = x_time_df.values.astype(np.float32)
-        y_stamp = y_time_df.values.astype(np.float32)
-
-        x_mean, x_std = np.mean(x, axis=0), np.std(x, axis=0)
-
-        x = (x - x_mean) / (x_std + 1e-5)
-        x = np.clip(x, -self.clip, self.clip)
-
-        x = x[np.newaxis, :]
-        x_stamp = x_stamp[np.newaxis, :]
-        y_stamp = y_stamp[np.newaxis, :]
-
-        preds = self.generate(x, x_stamp, y_stamp, pred_len, T, top_k, top_p, sample_count, verbose)
-
-        preds = preds.squeeze(0)
-        preds = preds * (x_std + 1e-5) + x_mean
-
-        pred_df = pd.DataFrame(preds, columns=self.price_cols + [self.vol_col, self.amt_vol], index=y_timestamp)
-        return pred_df
-
-
-    def predict_batch(self, df_list, x_timestamp_list, y_timestamp_list, pred_len, T=1.0, top_k=0, top_p=0.9, sample_count=1, verbose=True):
+        The caller owns the invariant that no parameter changes while pinned.
         """
-        Perform parallel (batch) prediction on multiple time series. All series must have the same historical length and prediction length (pred_len).
+        self._pinned_checkpoints = {"model": self._checkpoint_identity(self.model),
+                                    "tokenizer": self._checkpoint_identity(self.tokenizer)}
+        return self._pinned_checkpoints
 
-        Args:
-            df_list (List[pd.DataFrame]): List of input DataFrames, each containing price columns and optional volume/amount columns.
-            x_timestamp_list (List[pd.DatetimeIndex or Series]): List of timestamps corresponding to historical data, length should match the number of rows in each DataFrame.
-            y_timestamp_list (List[pd.DatetimeIndex or Series]): List of future prediction timestamps, length should equal pred_len.
-            pred_len (int): Number of prediction steps.
-            T (float): Sampling temperature.
-            top_k (int): Top-k filtering threshold.
-            top_p (float): Top-p (nucleus sampling) threshold.
-            sample_count (int): Number of parallel samples per series, automatically averaged internally.
-            verbose (bool): Whether to display autoregressive progress.
+    def unpin_checkpoint_identity(self):
+        self._pinned_checkpoints = None
 
-        Returns:
-            List[pd.DataFrame]: List of prediction results in the same order as input, each DataFrame contains
-                                `open, high, low, close, volume, amount` columns, indexed by corresponding `y_timestamp`.
+    def generate(self, x, x_stamp, y_stamp, pred_len, T, top_k, top_p, sample_count, verbose,
+                 seed=None, use_cache=False):
+        """Generate paths from five-column legacy or six-column conditioned stamps."""
+        shape = np.shape(x)
+        if len(shape) != 3 or shape[-1] != 6:
+            raise ValueError("x must have shape [B,L,6].")
+        batch, history, pred_len, sample_count, _ = _validate_request(
+            shape[0], shape[1], pred_len, sample_count, self.max_context, T, top_k, top_p)
+        stamp_width = 6 if getattr(self.model, "timeframes", ()) else 5
+        if np.shape(x_stamp) != (batch, history, stamp_width) or np.shape(y_stamp) != (batch, pred_len, stamp_width):
+            raise ValueError("Timestamp feature shapes must match context, horizon and model conditioning.")
+        arrays = [np.asarray(a, dtype=np.float32) for a in (x, x_stamp, y_stamp)]
+        if any(not np.isfinite(a).all() for a in arrays):
+            raise ValueError("Inference input must be finite.")
+        x_tensor, x_stamp_tensor, y_stamp_tensor = [torch.from_numpy(a).to(self.device) for a in arrays]
+        training_modes = [(module, module.training)
+                          for root in (self.tokenizer, self.model) for module in root.modules()]
+        try:
+            self.tokenizer.eval()
+            self.model.eval()
+            return auto_regressive_inference(
+                self.tokenizer, self.model, x_tensor, x_stamp_tensor, y_stamp_tensor,
+                self.max_context, pred_len, self.clip, T, top_k, top_p, sample_count, verbose,
+                seed=seed, use_cache=use_cache)
+        finally:
+            for module, training in training_modes:
+                module.training = training
+
+    @staticmethod
+    def _digest(value):
+        encoded = json.dumps(value, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
+        return hashlib.sha256(encoded).hexdigest()
+
+    @staticmethod
+    def _checkpoint_identity(module):
+        if getattr(module, "backend", None) == "onnxruntime":
+            return module.checkpoint_identity
+        # Compute current weight identity, not a path/name or a possibly stale load label.
+        digest = hashlib.sha256()
+        for name, value in sorted(module.state_dict().items()):
+            tensor = value.detach().cpu().contiguous()
+            digest.update(json.dumps([name, str(tensor.dtype), list(tensor.shape)]).encode())
+            digest.update(tensor.reshape(-1).view(torch.uint8).numpy())
+        identity = {"kind": "current_state_dict_sha256", "sha256": digest.hexdigest(),
+                    "class": type(module).__qualname__}
+        if getattr(module, "timeframes", ()):
+            identity["conditioning"] = json.loads(module.conditioning_identity)
+        return identity
+
+    def predict(self, df, x_timestamp, y_timestamp, pred_len, T=1.0, top_k=0, top_p=0.9,
+                sample_count=1, verbose=True, seed=None, use_cache=False, provenance=None, timeframe=None):
+        """Forecast one series and return upstream's DataFrame.
+
+        Columns open, high, low, close, volume, amount, indexed by ``y_timestamp``: the mean over the
+        sample paths after OHLC repair. ``forecast`` takes the same arguments and returns the paths.
         """
-        # Basic validation
-        if not isinstance(df_list, (list, tuple)) or not isinstance(x_timestamp_list, (list, tuple)) or not isinstance(y_timestamp_list, (list, tuple)):
+        return self.forecast(df, x_timestamp, y_timestamp, pred_len, T, top_k, top_p, sample_count,
+                             verbose, seed, use_cache, provenance, timeframe).mean_frame()
+
+    def predict_batch(self, df_list, x_timestamp_list, y_timestamp_list, pred_len,
+                      T=1.0, top_k=0, top_p=0.9, sample_count=1, verbose=True,
+                      seed=None, use_cache=False, provenance=None, timeframes=None):
+        """Forecast several series and return one upstream-shaped DataFrame per series (see ``predict``)."""
+        result = self.forecast_batch(df_list, x_timestamp_list, y_timestamp_list, pred_len, T, top_k, top_p,
+                                     sample_count, verbose, seed, use_cache, provenance, timeframes)
+        return [result.mean_frame(index) for index in range(len(result.timestamps))]
+
+    def forecast(self, df, x_timestamp, y_timestamp, pred_len, T=1.0, top_k=0, top_p=0.9,
+                 sample_count=1, verbose=True, seed=None, use_cache=False, provenance=None, timeframe=None):
+        """Forecast B=1 as a ForecastResult; a conditioned model requires an exact supported timeframe."""
+        return self.forecast_batch([df], [x_timestamp], [y_timestamp], pred_len, T, top_k,
+                                   top_p, sample_count, verbose, seed, use_cache, provenance,
+                                   None if timeframe is None else [timeframe])
+
+    def forecast_batch(self, df_list, x_timestamp_list, y_timestamp_list, pred_len,
+                       T=1.0, top_k=0, top_p=0.9, sample_count=1, verbose=True,
+                       seed=None, use_cache=False, provenance=None, timeframes=None):
+        """Forecast [B,N,H,F] paths as a ForecastResult; conditioned models require one timeframe per series."""
+        if not all(isinstance(v, (list, tuple)) for v in (df_list, x_timestamp_list, y_timestamp_list)):
             raise ValueError("df_list, x_timestamp_list, y_timestamp_list must be list or tuple types.")
-        if not (len(df_list) == len(x_timestamp_list) == len(y_timestamp_list)):
-            raise ValueError("df_list, x_timestamp_list, y_timestamp_list must have consistent lengths.")
-
-        num_series = len(df_list)
-
-        x_list = []
-        x_stamp_list = []
-        y_stamp_list = []
-        means = []
-        stds = []
-        seq_lens = []
-        y_lens = []
-
-        for i in range(num_series):
-            df = df_list[i]
-            if not isinstance(df, pd.DataFrame):
-                raise ValueError(f"Input at index {i} is not a pandas DataFrame.")
-            if not all(col in df.columns for col in self.price_cols):
-                raise ValueError(f"DataFrame at index {i} is missing price columns {self.price_cols}.")
-
-            df = df.copy()
-            if self.vol_col not in df.columns:
+        if not (len(df_list) == len(x_timestamp_list) == len(y_timestamp_list)) or not df_list:
+            raise ValueError("Forecast batch lists must have consistent, nonzero lengths.")
+        supported = getattr(self.model, "timeframes", ())
+        if supported:
+            if not isinstance(timeframes, (list, tuple)) or len(timeframes) != len(df_list):
+                raise ValueError("Conditioned prediction requires one timeframe name per series")
+            for name in timeframes:
+                timeframe_id(name)
+                if name not in supported:
+                    raise ValueError(f"Timeframe {name!r} is not supported by this conditioned model")
+        elif timeframes is not None:
+            raise ValueError("Legacy model does not accept timeframe conditioning")
+        if not isinstance(use_cache, bool):
+            raise ValueError("use_cache must be boolean.")
+        seed = _request_seed(seed)
+        declared = {} if provenance is None else provenance
+        if not isinstance(declared, dict):
+            raise ValueError("provenance must be a JSON-safe dictionary.")
+        declared = json.loads(json.dumps(declared, allow_nan=False))
+        if not all(isinstance(df, pd.DataFrame) for df in df_list):
+            raise ValueError("Input must be a pandas DataFrame.")
+        x_list, xs_list, ys_list, means, stds, timestamps, series = [], [], [], [], [], [], []
+        lengths = [len(df) for df in df_list]
+        if len(set(lengths)) != 1:
+            raise ValueError(f"Parallel prediction requires consistent historical lengths, got: {lengths}")
+        # Rows older than the last max_context are never consumed (see the loop below).
+        history = min(lengths[0], self.max_context)
+        _validate_request(len(df_list), history, pred_len, sample_count, self.max_context, T, top_k, top_p)
+        pred_len, sample_count = int(pred_len), int(sample_count)
+        for i, (source, xt, yt) in enumerate(zip(df_list, x_timestamp_list, y_timestamp_list)):
+            if not source.columns.is_unique or not all(col in source.columns for col in self.price_cols):
+                raise ValueError(f"Price columns {self.price_cols} not found or duplicated in DataFrame.")
+            if len(source) != len(xt):
+                raise ValueError("Input DataFrame must contain the same number of rows as x_timestamp; pass only historical context rows.")
+            if len(yt) != pred_len:
+                raise ValueError(f"y_timestamp length should equal pred_len={pred_len}, got {len(yt)}.")
+            xt, yt = pd.DatetimeIndex(xt), pd.DatetimeIndex(yt)
+            if any(t.hasnans or not t.is_unique or not t.is_monotonic_increasing for t in (xt, yt)):
+                raise ValueError("Timestamps must be finite, unique and increasing.")
+            if str(xt.tz) != str(yt.tz) or yt[0] <= xt[-1]:
+                raise ValueError("Forecast timestamps must follow context with the same timezone.")
+            if len(source) > self.max_context:
+                # Only the rows the predictor attends to are consumed: the normalisation statistics and the
+                # tokenizer would otherwise read older rows that the predictor cannot see.
+                source, xt = source.iloc[-self.max_context:], xt[-self.max_context:]
+            df = source.copy()
+            imputed = []
+            if self.vol_col not in df:
                 df[self.vol_col] = 0.0
-                df[self.amt_vol] = 0.0
-            if self.amt_vol not in df.columns and self.vol_col in df.columns:
+                imputed.append("volume=zeros")
+            if self.amt_vol not in df:
                 df[self.amt_vol] = df[self.vol_col] * df[self.price_cols].mean(axis=1)
-
-            if df[self.price_cols + [self.vol_col, self.amt_vol]].isnull().values.any():
-                raise ValueError(f"DataFrame at index {i} contains NaN values in price or volume columns.")
-
-            x_timestamp = x_timestamp_list[i]
-            y_timestamp = y_timestamp_list[i]
-
-            x_time_df = calc_time_stamps(x_timestamp)
-            y_time_df = calc_time_stamps(y_timestamp)
-
-            x = df[self.price_cols + [self.vol_col, self.amt_vol]].values.astype(np.float32)
-            x_stamp = x_time_df.values.astype(np.float32)
-            y_stamp = y_time_df.values.astype(np.float32)
-
-            if x.shape[0] != x_stamp.shape[0]:
-                raise ValueError(f"Inconsistent lengths at index {i}: x has {x.shape[0]} vs x_stamp has {x_stamp.shape[0]}.")
-            if y_stamp.shape[0] != pred_len:
-                raise ValueError(f"y_timestamp length at index {i} should equal pred_len={pred_len}, got {y_stamp.shape[0]}.")
-
-            x_mean, x_std = np.mean(x, axis=0), np.std(x, axis=0)
-            x_norm = (x - x_mean) / (x_std + 1e-5)
-            x_norm = np.clip(x_norm, -self.clip, self.clip)
-
-            x_list.append(x_norm)
-            x_stamp_list.append(x_stamp)
-            y_stamp_list.append(y_stamp)
-            means.append(x_mean)
-            stds.append(x_std)
-
-            seq_lens.append(x_norm.shape[0])
-            y_lens.append(y_stamp.shape[0])
-
-        # Require all series to have consistent historical and prediction lengths for batch processing
-        if len(set(seq_lens)) != 1:
-            raise ValueError(f"Parallel prediction requires all series to have consistent historical lengths, got: {seq_lens}")
-        if len(set(y_lens)) != 1:
-            raise ValueError(f"Parallel prediction requires all series to have consistent prediction lengths, got: {y_lens}")
-
-        x_batch = np.stack(x_list, axis=0).astype(np.float32)           # (B, seq_len, feat)
-        x_stamp_batch = np.stack(x_stamp_list, axis=0).astype(np.float32) # (B, seq_len, time_feat)
-        y_stamp_batch = np.stack(y_stamp_list, axis=0).astype(np.float32) # (B, pred_len, time_feat)
-
-        preds = self.generate(x_batch, x_stamp_batch, y_stamp_batch, pred_len, T, top_k, top_p, sample_count, verbose)
-        # preds: (B, pred_len, feat)
-
-        pred_dfs = []
-        for i in range(num_series):
-            preds_i = preds[i] * (stds[i] + 1e-5) + means[i]
-            pred_df = pd.DataFrame(preds_i, columns=self.price_cols + [self.vol_col, self.amt_vol], index=y_timestamp_list[i])
-            pred_dfs.append(pred_df)
-
-        return pred_dfs
+                imputed.append("amount=volume*mean_ohlc")
+            source_values = df[list(COLUMNS)].to_numpy(dtype=np.float64)
+            if not np.isfinite(source_values).all():
+                raise ValueError("Input DataFrame contains NaN or infinite price/volume values.")
+            x = source_values.astype(np.float32)
+            if not np.isfinite(x).all():
+                raise ValueError("Input values exceed float32 inference range.")
+            mean, std = x.mean(axis=0), x.std(axis=0)
+            norm = np.clip((x - mean) / (std + 1e-5), -self.clip, self.clip)
+            normalization = {"mean": mean.tolist(), "std": std.tolist(), "epsilon": 1e-5,
+                             "clip": self.clip, "dtype": "float32", "ddof": 0}
+            history_iso, future_iso = [t.isoformat() for t in xt], [t.isoformat() for t in yt]
+            data = {"columns": list(COLUMNS), "dtypes": [str(df[c].dtype) for c in COLUMNS],
+                    "values": {c: df[c].tolist() for c in COLUMNS}, "imputed": imputed}
+            series.append({
+                "data_sha256": self._digest(data),
+                "consumed_float32_sha256": hashlib.sha256(x.astype("<f4").tobytes()).hexdigest(),
+                "normalized_float32_sha256": hashlib.sha256(norm.astype("<f4").tobytes()).hexdigest(),
+                "context_timestamps": history_iso, "forecast_timestamps": future_iso,
+                "timestamp_sha256": self._digest({"context": history_iso, "forecast": future_iso, "timezone": str(xt.tz)}),
+                "timezone": str(xt.tz), "imputed": imputed,
+                "normalization": normalization, "normalization_sha256": self._digest(normalization),
+            })
+            x_list.append(norm)
+            context_stamp = calc_time_stamps(pd.Series(xt))
+            future_stamp = calc_time_stamps(pd.Series(yt))
+            if supported:
+                identity = timeframe_id(timeframes[i])
+                context_stamp["timeframe_id"] = identity
+                future_stamp["timeframe_id"] = identity
+                series[-1]["timeframe"] = timeframes[i]
+                series[-1]["timeframe_id"] = identity
+            xs_list.append(context_stamp.to_numpy(dtype=np.float32))
+            ys_list.append(future_stamp.to_numpy(dtype=np.float32))
+            means.append(mean)
+            stds.append(std)
+            timestamps.append(yt)
+        identities = self._pinned_checkpoints or {"model": self._checkpoint_identity(self.model),
+                                                  "tokenizer": self._checkpoint_identity(self.tokenizer)}
+        paths = self.generate(np.stack(x_list), np.stack(xs_list), np.stack(ys_list), pred_len,
+                              T, top_k, top_p, sample_count, verbose, seed, use_cache)
+        raw = paths * (np.stack(stds)[:, None, None, :] + 1e-5) + np.stack(means)[:, None, None, :]
+        cached = use_cache and bool(getattr(self.model, "supports_kv_cache", False))
+        metadata = {
+            "series": series, "checkpoints": identities, "declared_provenance": declared,
+            "calendar": declared.get("calendar", "unknown"),
+            "instrument": declared.get("instrument", "unknown"),
+            "calendar_instrument_source": "caller-declared, not verified",
+            "sampling": {"seed": seed, "generator": "cpu" if torch.device(self.device).type == "mps" else str(self.device),
+                         "T": float(T), "top_k": int(top_k), "top_p": float(top_p),
+                         "sample_count": int(sample_count), "order": "step,s1/s2,batch,sample"},
+            "backend": getattr(self.model, "backend", "torch"),
+            "execution_provider": getattr(self.model, "execution_provider", None),
+            "cache": {"requested": use_cache, "used": cached, "shared_prefill": cached,
+                      "append_steps": max(0, min(pred_len - 1, self.max_context - history)) if cached else 0,
+                      "oracle_steps": max(0, pred_len - max(1, self.max_context - history + 1)) if cached else pred_len,
+                      "policy": "append-only; full oracle recomputation after context slides"},
+            "max_context": self.max_context,
+            "raw_quantiles": "uncalibrated",
+            "repair": "per-path high=max(high,open,close); low=min(low,open,close); volume/amount=max(value,0)",
+        }
+        if supported:
+            metadata["conditioning"] = {
+                "kind": "additive_timeframe_embedding", "registry": dict(TIMEFRAME_IDS),
+                "supported_timeframes": list(supported), "timeframes": list(timeframes),
+                "joint_context_fusion": False,
+            }
+        return ForecastResult(raw, enforce_ohlc_invariants(raw), tuple(timestamps), metadata)
 

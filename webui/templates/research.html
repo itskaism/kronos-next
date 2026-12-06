@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>XAUUSD research | Kronos</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='research.css') }}">
+    <script defer src="{{ url_for('static', filename='research.js') }}"></script>
+</head>
+<body>
+    <a class="skip-link" href="#research-main">Skip to research reports</a>
+    <div class="container">
+        <header class="header">
+            <nav aria-label="Main navigation"><a href="/">Forecast workspace</a><span aria-current="page">Research reports</span><a href="/data">Historical data</a><a href="/training">Training</a></nav>
+            <h1>XAUUSD research</h1>
+            <p>Compare validation evidence before reading the final holdout.</p>
+        </header>
+        <main id="research-main">
+            <section class="panel" aria-labelledby="reports-heading">
+                <div class="section-heading"><h2 id="reports-heading">Saved experiments</h2><button id="refresh" type="button">Refresh reports</button></div>
+                <p class="muted">Read-only local evidence. This page does not train models or place trades.</p>
+                <p id="load-status" class="notice" role="status" aria-live="polite">Loading verified report metadata…</p>
+                <label for="report-filter">Report</label>
+                <select id="report-filter" disabled><option value="">Loading reports…</option></select>
+                <p id="report-identity" class="identity"></p>
+            </section>
+            <div id="report-content" hidden>
+                <section class="panel" aria-labelledby="trials-heading">
+                    <h2 id="trials-heading">Validation trials</h2>
+                    <p>Filters narrow the evidence below, not the saved selection. Select at least two trials to compare matched folds and seeds.</p>
+                    <div class="filters">
+                        <div><label for="timeframe-filter">Timeframe</label><select id="timeframe-filter"><option value="">All timeframes</option></select></div>
+                        <div><label for="strategy-filter">Strategy</label><select id="strategy-filter"><option value="">All strategies</option></select></div>
+                        <div><label for="mode-filter">Model adaptation</label><select id="mode-filter"><option value="">All model adaptations</option></select></div>
+                        <div><label for="horizon-filter">Horizon (bars)</label><select id="horizon-filter"><option value="">All horizons</option></select></div>
+                    </div>
+                    <div class="section-heading"><p id="trial-count" role="status"></p><button id="clear-filters" type="button">Reset filters and comparison</button></div>
+                    <div id="trial-table" class="table-scroll" role="region" aria-label="Validation trial table" tabindex="0"></div>
+                    <p id="comparison-status" class="notice" role="status"></p>
+                    <div id="comparison"></div>
+                    <div id="trial-details"></div>
+                </section>
+                <section class="panel" aria-labelledby="selection-heading">
+                    <h2 id="selection-heading">Frozen validation selection</h2>
+                    <p>Selection uses validation only. Individual seeds are repetitions, not independent strategy victories.</p>
+                    <div id="selection-evidence"></div>
+                </section>
+                <section class="panel holdout" aria-labelledby="holdout-heading">
+                    <h2 id="holdout-heading">Final holdout · not used for selection</h2>
+                    <div id="holdout-evidence"></div>
+                </section>
+                <section class="panel" aria-labelledby="limits-heading">
+                    <h2 id="limits-heading">Data rights, quality and limitations</h2>
+                    <div id="limitations"></div>
+                    <details><summary>Source manifest and missing-data evidence</summary><div id="manifest"></div></details>
+                    <p class="muted">Stored schema and content hash are verified before display. Local paths and credential fields are redacted from this view; its JSON is not the original hash input. Integrity does not establish source rights or predictive validity.</p>
+                </section>
+            </div>
+            <noscript><section class="panel"><h2>JavaScript is required for report comparison</h2><p>The read-only report API remains available at <a href="/api/research/reports">/api/research/reports</a>.</p></section></noscript>
+        </main>
+    </div>
+</body>
+</html>

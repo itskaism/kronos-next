@@ -29,7 +29,7 @@ class DifferentiableEntropyFunction(Function):
         grad_array = -grad_output * (torch.log(prob) + 1) / zi.numel() / ctx.K
         reord_grad = grad_array[zi.flatten()].reshape(zi.shape)
         grad_input = reord_grad.unsqueeze(-1) * zq
-        return grad_input, None, None, None, None
+        return grad_input, None, None, None
 
 
 def codebook_entropy(zq, basis, K, eps=1e-4):
@@ -88,19 +88,23 @@ class BinarySphericalQuantizer(nn.Module):
         return z + (zhat - z).detach()
 
     def forward(self, z, collect_metrics=True):
-        # if self.input_format == 'bchw':
-        #     z = rearrange(z, 'b c h w -> b h w c')
+        is_bchw = self.input_format == 'bchw'
+        if is_bchw:
+            z = rearrange(z, 'b c h w -> b h w c')
         zq = self.quantize(z)
+        if collect_metrics:
+            metric_codes = zq
+            indices = self.codes_to_indexes(metric_codes.detach())
+            group_indices = self.codes_to_group_indexes(metric_codes.detach())
 
         q_scale = 1. / (self.embed_dim ** 0.5) if self.l2_norm else 1.
 
         zq = zq * q_scale
 
         if not collect_metrics:
+            if is_bchw:
+                zq = rearrange(zq, 'b h w c -> b c h w')
             return zq, zq.new_zeros(()), {}
-
-        indices = self.codes_to_indexes(zq.detach())
-        group_indices = self.codes_to_group_indexes(zq.detach())
         if not self.training:
             used_codes = torch.unique(indices, return_counts=False)
         else:
@@ -110,16 +114,18 @@ class BinarySphericalQuantizer(nn.Module):
             persample_entropy, cb_entropy, avg_prob = self.soft_entropy_loss(z)
             entropy_penalty = self.gamma0 * persample_entropy - self.gamma * cb_entropy
         else:
-            zb_by_sample = ((zq + 1) / 2).reshape(z.shape[0], -1, z.shape[-1]).to(torch.float32)
+            zb_by_sample = ((metric_codes + 1) / 2).reshape(z.shape[0], -1, z.shape[-1]).to(torch.float32)
             persample_entropy = self.get_hard_per_sample_entropy(zb_by_sample)
-            cb_entropy = codebook_entropy(zq, self.basis, self.embed_dim)
+            cb_entropy = codebook_entropy(metric_codes, self.basis, self.embed_dim)
+            positive_prob = zb_by_sample.mean(dim=(0, 1))
+            avg_prob = torch.stack([1 - positive_prob, positive_prob], dim=-1)
             entropy_penalty = self.gamma0 * persample_entropy - self.gamma * cb_entropy
 
         # commit loss
         commit_loss = self.beta * torch.mean(((zq.detach() - z) ** 2).sum(dim=-1))
 
-        # if self.input_format == 'bchw':
-        #     zq = rearrange(zq, 'b h w c -> b c h w')
+        if is_bchw:
+            zq = rearrange(zq, 'b h w c -> b c h w')
 
         return (
             zq,
@@ -206,9 +212,12 @@ class BinarySphericalQuantizer(nn.Module):
         q_scale = 1. / (self.embed_dim ** 0.5) if self.l2_norm else 1.
         z_q = z_q * q_scale
         if self.input_format == 'bchw':
-            h, w = int(z_q.shape[1] ** 0.5)
-            assert h * w == z_q.shape[1], 'Invalid sequence length'
-            z_q = rearrange(z_q, 'b (h w) c -> b c h w', h=h)
+            if z_q.ndim == 4:
+                z_q = rearrange(z_q, 'b h w c -> b c h w')
+            else:
+                h = w = int(z_q.shape[1] ** 0.5)
+                assert h * w == z_q.shape[1], 'Invalid sequence length'
+                z_q = rearrange(z_q, 'b (h w) c -> b c h w', h=h)
         return z_q
 
     def get_codebook_entry(self, indices):
@@ -216,9 +225,12 @@ class BinarySphericalQuantizer(nn.Module):
         q_scale = 1. / (self.embed_dim ** 0.5) if self.l2_norm else 1.
         z_q = z_q * q_scale
         if self.input_format == 'bchw':
-            h, w = int(z_q.shape[1] ** 0.5)
-            assert h * w == z_q.shape[1], 'Invalid sequence length'
-            z_q = rearrange(z_q, 'b (h w) c -> b c h w', h=h)
+            if z_q.ndim == 4:
+                z_q = rearrange(z_q, 'b h w c -> b c h w')
+            else:
+                h = w = int(z_q.shape[1] ** 0.5)
+                assert h * w == z_q.shape[1], 'Invalid sequence length'
+                z_q = rearrange(z_q, 'b (h w) c -> b c h w', h=h)
         return z_q
 
 
@@ -229,7 +241,10 @@ class BSQuantizer(nn.Module):
         self.codebook_dim = s1_bits + s2_bits
         self.s1_bits = s1_bits
         self.s2_bits = s2_bits
-        self.bsq = BinarySphericalQuantizer(self.codebook_dim, beta, gamma0, gamma, zeta, group_size=group_size)
+        self.bsq = BinarySphericalQuantizer(
+            self.codebook_dim, beta, gamma0, gamma, zeta,
+            input_format='blc', group_size=group_size,
+        )
 
     def bits_to_indices(self, bits):
         bits = (bits >= 0).to(torch.long)
@@ -289,27 +304,101 @@ class RotaryPositionalEmbedding(nn.Module):
         self.seq_len_cached = None
         self.cos_cached = None
         self.sin_cached = None
+        self.signed_sin_cached = None
+
+    def _apply(self, fn, recurse=True):
+        # Keep frequencies in FP32 even when model weights use reduced precision.
+        inv_freq = self.inv_freq
+        super()._apply(fn, recurse=recurse)
+        self.inv_freq = inv_freq.to(device=self.inv_freq.device, dtype=torch.float32)
+        self.seq_len_cached = None
+        self.cos_cached = None
+        self.sin_cached = None
+        self.signed_sin_cached = None
+        return self
+
+    def _load_from_state_dict(self, *args, **kwargs):
+        super()._load_from_state_dict(*args, **kwargs)
+        # Loaded frequencies replace the ones the cached tables were built from.
+        self.seq_len_cached = None
+        self.cos_cached = None
+        self.sin_cached = None
+        self.signed_sin_cached = None
+
+    def _tables(self, x, seq_len):
+        """Rows [0, seq_len) of the cos table, the sin table and the sin table with its first half negated."""
+        # Tables are built in locals, stored before their key, checked for their length when read, and
+        # the caller gets the tables of its own length even if another caller rebuilt the cache meanwhile.
+        # A row depends only on its position, so the leading rows of a longer table equal a shorter table;
+        # the tables grow geometrically, so a sequence that grows by one step at a time rarely rebuilds them.
+        tables = (self.cos_cached, self.sin_cached, self.signed_sin_cached)
+        if any(table is None or table.device != x.device or table.shape[-2] < seq_len for table in tables):
+            cos = tables[0]
+            length = seq_len if cos is None or cos.device != x.device else max(seq_len, 2 * cos.shape[-2])
+            # Explicit FP32 phases avoid autocast/low-precision position rounding.
+            with torch.autocast(device_type=x.device.type, enabled=False):
+                t = torch.arange(length, device=x.device, dtype=torch.float32)
+                freqs = torch.outer(t, self.inv_freq.to(device=x.device, dtype=torch.float32))
+                emb = torch.cat((freqs, freqs), dim=-1)
+                cos, sin = emb.cos()[None, None, :, :], emb.sin()[None, None, :, :]
+                half = freqs.shape[-1]
+                signed_sin = torch.cat((-sin[..., :half], sin[..., half:]), dim=-1)
+            tables = (cos, sin, signed_sin)
+            self.cos_cached, self.sin_cached, self.signed_sin_cached = tables
+            self.seq_len_cached = length
+        return tuple(table if table.shape[-2] == seq_len else table[..., :seq_len, :] for table in tables)
 
     def _update_cos_sin_cache(self, x, seq_len):
-        if seq_len != self.seq_len_cached:
-            self.seq_len_cached = seq_len
-            t = torch.arange(seq_len, device=x.device).type_as(self.inv_freq)
-            freqs = torch.einsum('i,j->ij', t, self.inv_freq)
-            emb = torch.cat((freqs, freqs), dim=-1).to(x.device)
-            self.cos_cached = emb.cos()[None, None, :, :]
-            self.sin_cached = emb.sin()[None, None, :, :]
-        return self.cos_cached, self.sin_cached
+        cos, sin, _ = self._tables(x, seq_len)
+        return cos, sin
+
+    def rotate(self, x, cos, signed_sin):
+        """x * cos + rotate_half(x) * sin, with rotate_half(x) = cat(-x2, x1).
+
+        cat(x2, x1) * signed_sin gives the same values: negating one factor of a product negates the
+        rounded product exactly, so the negation moves from x to the table without a kernel per call.
+        """
+        x1, x2 = x.chunk(2, dim=-1)
+        return x * cos + torch.cat((x2, x1), dim=-1) * signed_sin
 
     def forward(self, q, k):
-        cos, sin = self._update_cos_sin_cache(q, q.shape[-2])
+        q_len, k_len = q.shape[-2], k.shape[-2]
+        if q_len > k_len:
+            raise ValueError("RoPE query length must not exceed key length.")
+        cos, _, signed_sin = self._tables(q, k_len)
+        # Cross-attention queries represent the suffix of the key context.
         return (
-            (q * cos) + (self._rotate_half(q) * sin),
-            (k * cos) + (self._rotate_half(k) * sin),
+            self.rotate(q, cos[..., k_len - q_len:, :].to(q.dtype), signed_sin[..., k_len - q_len:, :].to(q.dtype)),
+            self.rotate(k, cos.to(k.dtype), signed_sin.to(k.dtype)),
         )
 
-    def _rotate_half(self, x):
-        x1, x2 = x.chunk(2, dim=-1)
-        return torch.cat((-x2, x1), dim=-1)
+
+def _expand_key_padding_allow_mask(key_padding_mask, n_heads, q_len):
+    """Convert a True-is-padding mask into an SDPA True-is-allowed mask."""
+    key_allowed = ~key_padding_mask.to(torch.bool)
+    return key_allowed.unsqueeze(1).unsqueeze(2).expand(-1, n_heads, q_len, -1)
+
+
+def _causal_allow_mask(q_len, k_len, device):
+    """Create an aligned causal allow-mask for self/cross attention.
+
+    When q_len < k_len, query positions are aligned with the last q_len key
+    positions. This lets one-step decoding attend to the full available context
+    while still matching causal training semantics.
+    """
+    query_start = k_len - q_len
+    query_positions = torch.arange(q_len, device=device).unsqueeze(1) + query_start
+    key_positions = torch.arange(k_len, device=device).unsqueeze(0)
+    return key_positions <= query_positions
+
+
+def _all_visible_mask_droppable(q, dropout_p):
+    """Whether a mask that lets every query see every key can be left out with an unchanged result.
+
+    In float32 without dropout, scaled_dot_product_attention keeps the same backend without the mask and
+    a zero bias leaves every score unchanged; in half precision CUDA could switch to another kernel.
+    """
+    return q.dtype == torch.float32 and dropout_p == 0.0
 
 
 class MultiHeadAttentionWithRoPE(nn.Module):
@@ -337,20 +426,61 @@ class MultiHeadAttentionWithRoPE(nn.Module):
         q, k = self.rotary(q, k)
 
         if key_padding_mask is not None:
-            attn_mask = key_padding_mask.unsqueeze(1).unsqueeze(2)  # [batch, 1, 1, seq_len]
-            attn_mask = attn_mask.expand(-1, self.n_heads, seq_len, -1)  # [batch, n_heads, q_len, k_len]
+            causal_mask = _causal_allow_mask(seq_len, seq_len, x.device).unsqueeze(0).unsqueeze(0)
+            padding_mask = _expand_key_padding_allow_mask(key_padding_mask, self.n_heads, seq_len)
+            attn_mask = causal_mask & padding_mask
+            is_causal = False
         else:
             attn_mask = None
+            is_causal = True
 
         attn_output = F.scaled_dot_product_attention(
             q, k, v,
             attn_mask=attn_mask,
             dropout_p=self.attn_dropout_p if self.training else 0.0,
-            is_causal=True
+            is_causal=is_causal
         )
 
         attn_output = attn_output.transpose(1, 2).contiguous().view(batch_size, seq_len, self.d_model)
         return self.resid_dropout(self.out_proj(attn_output))
+
+    def forward_cached(self, x, cache, capacity):
+        """Append position-rotated keys/values to a request-owned, non-sliding cache."""
+        if self.training:
+            raise ValueError("KV caching requires eval mode.")
+        batch, length, _ = x.shape
+        q = self.q_proj(x).view(batch, length, self.n_heads, self.head_dim).transpose(1, 2)
+        k = self.k_proj(x).view(batch, length, self.n_heads, self.head_dim).transpose(1, 2)
+        v = self.v_proj(x).view(batch, length, self.n_heads, self.head_dim).transpose(1, 2)
+        if cache is None:
+            cache = {
+                "key": k.new_empty(batch, self.n_heads, capacity, self.head_dim),
+                "value": v.new_empty(batch, self.n_heads, capacity, self.head_dim),
+                "length": 0,
+            }
+        start = cache["length"]
+        end = start + length
+        if end > capacity:
+            raise ValueError("KV cache cannot slide; recompute the context oracle.")
+        # Rotate only the appended rows at their absolute positions.
+        cos, _, signed_sin = self.rotary._tables(q, end)
+        cos, signed_sin = cos[..., start:end, :].to(q.dtype), signed_sin[..., start:end, :].to(q.dtype)
+        q = self.rotary.rotate(q, cos, signed_sin)
+        k = self.rotary.rotate(k, cos, signed_sin)
+        cache["key"][:, :, start:end] = k
+        cache["value"][:, :, start:end] = v
+        cache["length"] = end
+        # A single appended row is the last position and sees every cached key.
+        if start == 0 or (length == 1 and _all_visible_mask_droppable(q, 0.0)):
+            mask = None
+        else:
+            mask = _causal_allow_mask(length, end, x.device)
+        out = F.scaled_dot_product_attention(
+            q, cache["key"][:, :, :end], cache["value"][:, :, :end],
+            attn_mask=mask, dropout_p=0.0, is_causal=start == 0,
+        )
+        out = out.transpose(1, 2).contiguous().view(batch, length, self.d_model)
+        return self.out_proj(out), cache
 
 
 class MultiHeadCrossAttentionWithRoPE(nn.Module):
@@ -378,19 +508,24 @@ class MultiHeadCrossAttentionWithRoPE(nn.Module):
 
         q, k = self.rotary(q, k)
 
-        if key_padding_mask is not None:
-            attn_mask = key_padding_mask.unsqueeze(1).unsqueeze(2)
-            attn_mask = attn_mask.expand(-1, self.n_heads, q_len, -1)
-        else:
+        dropout_p = self.attn_dropout_p if self.training else 0.0
+        if q_len == 1 and key_padding_mask is None and _all_visible_mask_droppable(q, dropout_p):
+            # The only query is the last position and sees every key.
             attn_mask = None
-
-        is_causal_flag = self.training
+        else:
+            causal_mask = _causal_allow_mask(q_len, seq_len, query.device).unsqueeze(0).unsqueeze(0)
+            causal_mask = causal_mask.expand(batch_size, self.n_heads, q_len, seq_len)
+            if key_padding_mask is not None:
+                padding_mask = _expand_key_padding_allow_mask(key_padding_mask, self.n_heads, q_len)
+                attn_mask = causal_mask & padding_mask
+            else:
+                attn_mask = causal_mask
 
         attn_output = F.scaled_dot_product_attention(
             q, k, v,
             attn_mask=attn_mask,
-            dropout_p=self.attn_dropout_p if self.training else 0.0,
-            is_causal=is_causal_flag
+            dropout_p=dropout_p,
+            is_causal=False
         )
 
         attn_output = attn_output.transpose(1, 2).contiguous().view(batch_size, q_len, self.d_model)
@@ -459,7 +594,7 @@ class DependencyAwareLayer(nn.Module):
             value=hidden_states,
             key_padding_mask=key_padding_mask
         )
-        return self.norm(hidden_states + attn_out)
+        return self.norm(hidden_states[:, -sibling_embed.shape[1]:, :] + attn_out)
 
 
 class TransformerBlock(nn.Module):
@@ -481,6 +616,11 @@ class TransformerBlock(nn.Module):
         ffn_out = self.ffn(x)
         x = residual + ffn_out
         return x
+
+    def forward_cached(self, x, cache, capacity):
+        attn, cache = self.self_attn.forward_cached(self.norm1(x), cache, capacity)
+        x = x + attn
+        return x + self.ffn(self.norm2(x)), cache
 
 
 class DualHead(nn.Module):
@@ -560,11 +700,3 @@ class TemporalEmbedding(nn.Module):
         month_x = self.month_embed(x[:, :, 4])
 
         return hour_x + weekday_x + day_x + month_x + minute_x
-
-
-
-
-
-
-
-

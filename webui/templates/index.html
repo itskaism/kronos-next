@@ -1,11 +1,15 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Kronos Financial Prediction Web UI</title>
-    <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+    <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"
+            integrity="sha384-cCVCZkAjYNxaYKbM8lsArLznDF/SvMFr1jcZrvOpSTCa0W40ZAdLzHCEulnUa5i7"
+            crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/axios@1.7.9/dist/axios.min.js"
+            integrity="sha384-jLwhcmGu/RL8PSTUEl/559f8QVLL4QqM+HBvoZlt4F7XCdsdoDGAwW4nPFfoM7lU"
+            crossorigin="anonymous"></script>
     <style>
         * {
             margin: 0;
@@ -112,9 +116,28 @@
 
         .form-text {
             font-size: 12px;
-            color: #718096;
+            color: #526074;
             margin-top: 5px;
         }
+        #trained-dataset-group { min-width: 0; }
+        #trained-dataset-select { max-width: 100%; min-height: 44px; }
+        #trained-dataset-help, #window-help, #lookback-help, #horizon-help {
+            display: block;
+            color: #526074;
+            overflow-wrap: anywhere;
+        }
+        #window-position { width: 100%; min-height: 44px; accent-color: #503397; }
+        #window-position:focus-visible, #trained-dataset-select:focus-visible {
+            outline: 3px solid #154eb3;
+            outline-offset: 3px;
+        }
+        #model-gate-label { display: block; margin-top: 8px; color: #744210; background: #fffaf0; padding: 8px; overflow-wrap: anywhere; }
+        #model-gate-label[hidden], [hidden] { display: none !important; }
+        #forecast-mode-help, #forecast-result-note { display: block; color: #526074; margin: 8px 0; }
+        .control-panel select { max-width: 100%; }
+        .control-panel :focus-visible,
+        .form-group select:focus-visible,
+        .form-group input:focus-visible { outline: 3px solid #154eb3; outline-offset: 3px; }
 
         .btn {
             background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
@@ -436,6 +459,26 @@
                 font-size: 2rem;
             }
         }
+        .chart-container, .control-panel { min-width: 0; }
+        .receipt-panel { margin-top: 24px; padding-top: 20px; border-top: 2px solid #e2e8f0; }
+        .receipt-panel p, .receipt-panel h3, .receipt-panel h4 { margin-bottom: 12px; }
+        .receipt-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; padding: 12px; background: #f7fafc; }
+        .receipt-controls { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
+        .receipt-controls > * { flex: 1 1 180px; min-width: 0; }
+        .receipt-panel select, .receipt-panel button { min-height: 44px; max-width: 100%; }
+        .receipt-panel select { width: 100%; padding: 8px; }
+        .receipt-panel button { padding: 8px 14px; cursor: pointer; }
+        .receipt-panel :focus-visible { outline: 3px solid #234e52; outline-offset: 3px; }
+        .receipt-panel summary { cursor: pointer; padding: 12px 0; }
+        .receipt-scroll { overflow: auto; max-height: 420px; }
+        .receipt-panel table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        .receipt-panel th, .receipt-panel td { padding: 8px; text-align: right; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
+        .receipt-panel th:first-child, .receipt-panel td:first-child { text-align: left; }
+        #receipt-list { overflow-wrap: anywhere; padding-left: 24px; }
+        #receipt-list li { margin: 12px 0; }
+        #receipt-detail { overflow-wrap: anywhere; }
+        #receipt-chart { width: 100%; height: 420px; min-height: 420px; }
+        @media (max-width: 768px) { .chart-container { padding: 15px; } }
     </style>
 </head>
 <body>
@@ -443,6 +486,7 @@
         <div class="header">
             <h1>🚀 Kronos Financial Prediction Web UI</h1>
             <p>AI-based financial K-line data prediction analysis platform</p>
+            <nav aria-label="Main navigation"><a href="/research" style="display: inline-block; padding: 12px; color: white; text-decoration: underline;">XAUUSD research reports</a><a href="/data" style="display: inline-block; padding: 12px; color: white; text-decoration: underline;">Historical data</a><a href="/training" style="display: inline-block; padding: 12px; color: white; text-decoration: underline;">Training</a></nav>
         </div>
 
         <div class="main-content">
@@ -452,25 +496,31 @@
                 <!-- Model Selection -->
                 <div class="form-group">
                     <label for="model-select">Select Model:</label>
-                    <select id="model-select">
+                    <select id="model-select" aria-describedby="model-gate-label">
                         <option value="">Please load available models first</option>
                     </select>
                     <small class="form-text">Select the Kronos model to use</small>
+                    <small id="model-gate-label" role="status" hidden></small>
+                </div>
+                <div id="trained-dataset-group" class="form-group" hidden>
+                    <label for="trained-dataset-select">Shared model timeframe dataset:</label>
+                    <select id="trained-dataset-select" aria-describedby="trained-dataset-help"></select>
+                    <small id="trained-dataset-help" class="form-text">One model, separate timeframe datasets. Selection does not load data or weights. Load both explicitly before predicting.</small>
                 </div>
 
                 <!-- Device Selection -->
                 <div class="form-group">
                     <label for="device-select">Select Device:</label>
                     <select id="device-select">
-                        <option value="cpu">CPU</option>
-                        <option value="cuda">CUDA (NVIDIA GPU)</option>
-                        <option value="mps">MPS (Apple Silicon)</option>
+                        <option value="cpu"{% if default_device == 'cpu' %} selected{% endif %}>CPU</option>
+                        <option value="cuda"{% if default_device == 'cuda' %} selected{% endif %}>CUDA (NVIDIA GPU)</option>
+                        <option value="mps"{% if default_device == 'mps' %} selected{% endif %}>MPS (Apple Silicon)</option>
                     </select>
-                    <small class="form-text">Select the device to run the model on</small>
+                    <small class="form-text">Select the device to run the model on; the machine's accelerator is preselected</small>
                 </div>
 
                 <!-- Model Status -->
-                <div id="model-status" class="status info" style="display: none;">
+                <div id="model-status" class="status info" role="status" aria-live="polite" style="display: none;">
                     Model status information
                 </div>
 
@@ -507,13 +557,22 @@
 
                 <hr style="margin: 20px 0; border: 1px solid #e2e8f0;">
 
+                <div class="form-group">
+                    <label for="forecast-mode">Forecast mode:</label>
+                    <select id="forecast-mode" aria-describedby="forecast-mode-help">
+                        <option value="historical">Historical comparison</option>
+                        <option value="latest">Latest forecast</option>
+                    </select>
+                    <small id="forecast-mode-help" class="form-text">Compare predictions with observed bars after the selected context window.</small>
+                </div>
+
                 <!-- Time Window Selector -->
-                <div class="time-window-container">
+                <div id="historical-window" class="time-window-container">
                     <h3>⏰ Time Window Selection</h3>
                     <div class="time-window-info">
                         <span id="window-start">Start: --</span>
                         <span id="window-end">End: --</span>
-                        <span id="window-size">Window Size: 400+120=520 data points</span>
+                        <span id="window-size">Load data to establish the context and horizon.</span>
                     </div>
                     
                     <div class="time-window-slider">
@@ -527,24 +586,26 @@
                             <span id="max-label">Latest</span>
                         </div>
                     </div>
+                    <label for="window-position">Window position</label>
+                    <input id="window-position" type="range" min="0" max="1000" step="1" value="0" disabled aria-describedby="window-help">
                     
-                    <small class="form-text">Drag slider to select time window position for 520 data points, green area represents fixed 400+120 data point range</small>
+                    <small id="window-help" class="form-text">Load data to choose a window. Date positions are approximate; actual observed bars are resolved by the server.</small>
                 </div>
 
                 <!-- Prediction Parameters -->
                 <div class="form-group">
                     <label for="lookback">Lookback Window Size:</label>
                     <input type="number" id="lookback" value="400" readonly>
-                    <small class="form-text">Fixed at 400 data points</small>
+                    <small id="lookback-help" class="form-text">Legacy default: 400 bars. Registered datasets use their verified effective context.</small>
                 </div>
 
                 <div class="form-group">
                     <label for="pred-len">Prediction Length:</label>
                     <input type="number" id="pred-len" value="120" readonly>
-                    <small class="form-text">Fixed at 120 data points</small>
+                    <small id="horizon-help" class="form-text">Legacy default: 120 bars. Registered datasets use their verified horizon.</small>
                 </div>
 
-                <!-- Prediction Quality Parameters -->
+                <!-- Sampling Parameters -->
                 <div class="form-group">
                     <label for="temperature">Prediction Temperature (T):</label>
                     <input type="range" id="temperature" value="1.0" min="0.1" max="2.0" step="0.1">
@@ -562,7 +623,7 @@
                 <div class="form-group">
                     <label for="sample-count">Sample Count:</label>
                     <input type="number" id="sample-count" value="1" min="1" max="5" step="1">
-                    <small class="form-text">Generate multiple prediction samples to improve quality (recommended 1-3)</small>
+                    <small class="form-text">Sampled paths average sampling noise; more samples do not guarantee better forecasts.</small>
                 </div>
 
                 <button id="predict-btn" class="btn btn-success" disabled>
@@ -570,7 +631,7 @@
                 </button>
 
                 <!-- Loading Status -->
-                <div id="loading" class="loading">
+                <div id="loading" class="loading" role="status" aria-live="polite">
                     <div class="spinner"></div>
                     <p>Processing, please wait...</p>
                 </div>
@@ -578,7 +639,46 @@
 
             <div class="chart-container">
                 <h2>📈 Prediction Results Chart</h2>
+                <p id="forecast-result-note" role="status">Load a model and dataset, then choose a forecast mode.</p>
                 <div id="chart"></div>
+                <section class="receipt-panel" aria-labelledby="receipt-heading">
+                    <h3 id="receipt-heading">Saved forecast evidence</h3>
+                    <p>Read-only replay of immutable local receipts. Raw quantiles are uncalibrated sample summaries, not confidence bounds or trading signals. Saving remains opt-in.</p>
+                    <button type="button" id="receipt-refresh">Refresh receipts</button>
+                    <p id="receipt-status" role="status" aria-live="polite"></p>
+                    <ul id="receipt-list"></ul>
+                    <div class="receipt-controls">
+                        <label>Left receipt<select id="receipt-left"><option value="">Choose receipt</option></select></label>
+                        <label>Right receipt<select id="receipt-right"><option value="">Choose receipt</option></select></label>
+                        <button type="button" id="receipt-compare">Compare exact cohorts</button>
+                    </div>
+                    <pre id="receipt-comparison" aria-live="polite" hidden></pre>
+                    <div id="receipt-detail" hidden>
+                        <h3 id="receipt-title"></h3>
+                        <p id="receipt-state"></p>
+                        <ul id="receipt-issues"></ul>
+                        <details><summary>Data, calendar, instrument and model identities</summary><pre id="receipt-identities"></pre></details>
+                        <details><summary>Actual observations and exact-target continuity comparison</summary><pre id="receipt-actuals"></pre></details>
+                        <div class="receipt-controls">
+                            <label>Batch<select id="receipt-batch"></select></label>
+                            <label>Representation<select id="receipt-kind"><option value="raw">Raw (unrepaired)</option><option value="repaired">Repaired per path</option></select></label>
+                            <label>Sample path<select id="receipt-sample"></select></label>
+                        </div>
+                        <p id="receipt-summary"></p>
+                        <h4 id="receipt-chart-title" hidden>How do close forecasts vary across sampled paths?</h4>
+                        <div id="receipt-chart" aria-labelledby="receipt-chart-title" hidden></div>
+                        <div class="receipt-controls">
+                            <button type="button" id="receipt-prev">Previous targets</button>
+                            <span id="receipt-page" role="status"></span>
+                            <button type="button" id="receipt-next">Next targets</button>
+                        </div>
+                        <div class="receipt-scroll" tabindex="0" role="region" aria-label="All forecast target values">
+                            <table><caption>Every target: means, uncalibrated quantiles and selected sample, all six fields</caption>
+                                <thead id="receipt-table-head"></thead><tbody id="receipt-table-body"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
                 
                 <!-- Comparison Analysis -->
                 <div id="comparison-section" class="comparison-section" style="display: none;">
@@ -638,7 +738,11 @@
         let currentDataFile = null;
         let currentDataInfo = null;
         let availableModels = [];
-        let modelLoaded = false;
+        let selectedModelKey = '';
+        let loadedModelKey = null;
+        let loadSequence = 0;
+        let modelLoading = false;
+        let predictionBusy = false;
 
         // Initialize after page loads
         document.addEventListener('DOMContentLoaded', function() {
@@ -653,13 +757,18 @@
             await loadAvailableModels();
             
             // Load data file list
-            await loadDataFiles();
+            const linkedDatasetSelected = await loadDataFiles();
+            updateTrainedDatasetChoices();
             
             // Set up event listeners
             setupEventListeners();
             
             // Initialize time slider
             initializeTimeSlider();
+
+            if (linkedDatasetSelected && !new URLSearchParams(window.location.search).has('training')) {
+                await loadData();
+            }
             
             console.log('✅ Application initialization completed');
         }
@@ -674,7 +783,7 @@
                     console.log('✅ Available models loaded successfully:', availableModels);
                 } else {
                     console.warn('⚠️ Kronos model library not available');
-                    showStatus('warning', 'Kronos model library not available, will use simulated prediction');
+                    showStatus('warning', 'Kronos model library not available; forecasting is unavailable');
                 }
             } catch (error) {
                 console.error('❌ Failed to load available models:', error);
@@ -691,8 +800,80 @@
                 const option = document.createElement('option');
                 option.value = key;
                 option.textContent = `${model.name} (${model.params}) - ${model.description}`;
+                if (model.price_gate === 'not_applied') option.textContent = `${model.name} (price gate not applied) - ${model.description}`;
                 modelSelect.appendChild(option);
             });
+            const requestedTraining = new URLSearchParams(window.location.search).get('training');
+            if (requestedTraining !== null) {
+                const registered = Object.entries(availableModels).find(([, model]) => model.training_job_id === requestedTraining);
+                if (registered) {
+                    modelSelect.value = registered[0];
+                    document.getElementById('device-select').value = 'cuda';
+                    showStatus('info', 'Registered trained model selected. Review the linked dataset, then load data and model explicitly. No inference has started.');
+                } else {
+                    showStatus('error', 'The linked training job is not a registered completed model. Return to Training to review its status.');
+                }
+            }
+            selectedModelKey = modelSelect.value;
+            updateModelGateLabel();
+        }
+        function updateTrainedDatasetChoices() {
+            const model = availableModels[document.getElementById('model-select').value];
+            const files = model?.file_ids || {};
+            const group = document.getElementById('trained-dataset-group');
+            group.hidden = !Object.keys(files).length;
+            const select = document.getElementById('trained-dataset-select');
+            select.replaceChildren();
+            const empty = document.createElement('option'); empty.value = ''; empty.textContent = 'Select timeframe dataset'; select.append(empty);
+            const dataSelect = document.getElementById('data-file-select');
+            for (const name of model?.timeframes || Object.keys(files)) {
+                const fileId = files[name];
+                const option = document.createElement('option'); option.value = fileId; option.textContent = name;
+                option.disabled = !Array.from(dataSelect.options).some(item => item.value === fileId);
+                if (option.disabled) option.textContent += ' (dataset unavailable)';
+                select.append(option);
+            }
+            if (Object.values(files).includes(dataSelect.value)) select.value = dataSelect.value;
+            else if (model?.timeframes?.length && dataSelect.value) {
+                showStatus('warning', 'This dataset is not one of the selected shared model’s registered timeframe datasets. Choose a matching dataset and load it explicitly.');
+            }
+        }
+
+        function updateModelGateLabel() {
+            const model = availableModels[selectedModelKey];
+            const label = document.getElementById('model-gate-label');
+            label.hidden = model?.price_gate !== 'not_applied';
+            label.textContent = label.hidden ? '' : 'Price gate not applied. Historical fine-tune; manual selection only.';
+        }
+
+        function isLatestForecast() {
+            return document.getElementById('forecast-mode').value === 'latest';
+        }
+
+        function updateForecastMode() {
+            document.getElementById('historical-window').hidden = isLatestForecast();
+            document.getElementById('forecast-mode-help').textContent = isLatestForecast()
+                ? 'Forecast after the last observed bar using the latest context. No actuals exist for comparison. Verified bar cadence is used when available, not an exchange trading calendar.'
+                : 'Compare predictions with observed bars after the selected context window.';
+            if (currentDataInfo) initializeTimeWindowSlider(currentDataInfo);
+            updatePredictionAvailability();
+        }
+
+        function updatePredictionAvailability() {
+            const requiredRows = sliderData && (isLatestForecast() ? sliderData.lookback : sliderData.windowSize);
+            const ready = !modelLoading && !predictionBusy && selectedModelKey && loadedModelKey === selectedModelKey
+                && currentDataFile && sliderData && requiredRows <= sliderData.totalRows;
+            document.getElementById('predict-btn').disabled = !ready;
+        }
+
+        function clearSelectedData() {
+            currentDataFile = null; currentDataInfo = null; sliderData = null;
+            document.getElementById('data-info').style.display = 'none';
+            document.getElementById('window-position').disabled = true;
+            document.getElementById('window-start').textContent = 'Start: --';
+            document.getElementById('window-end').textContent = 'End: --';
+            document.getElementById('window-size').textContent = 'Load the selected dataset to establish its context and horizon.';
+            updatePredictionAvailability();
         }
 
         // Load model
@@ -704,6 +885,10 @@
                 showStatus('error', 'Please select a model to load');
                 return;
             }
+            const sequence = ++loadSequence;
+            modelLoading = true;
+            loadedModelKey = null;
+            updatePredictionAvailability();
             
             try {
                 showLoading(true);
@@ -714,32 +899,43 @@
                     device: device
                 });
                 
+                if (sequence !== loadSequence || modelKey !== selectedModelKey) return;
                 if (response.data.success) {
-                    modelLoaded = true;
+                    loadedModelKey = response.data.model_key;
                     showStatus('success', response.data.message);
-                    updateModelStatus();
-                    document.getElementById('predict-btn').disabled = false;
+                    await updateModelStatus(sequence, response.data.load_sequence);
+                    updatePredictionAvailability();
                     console.log('✅ Model loaded successfully:', response.data.model_info);
                 } else {
                     showStatus('error', response.data.error);
                 }
             } catch (error) {
+                if (sequence !== loadSequence || modelKey !== selectedModelKey) return;
                 console.error('❌ Model loading failed:', error);
                 showStatus('error', `Model loading failed: ${error.response?.data?.error || error.message}`);
             } finally {
-                showLoading(false);
-                document.getElementById('load-model-btn').disabled = false;
+                if (sequence === loadSequence) {
+                    modelLoading = false;
+                    showLoading(false);
+                    document.getElementById('load-model-btn').disabled = false;
+                    updatePredictionAvailability();
+                }
             }
         }
 
         // Update model status
-        async function updateModelStatus() {
+        async function updateModelStatus(sequence = loadSequence, minimumServerSequence = 0) {
             try {
                 const response = await axios.get('/api/model-status');
                 const status = response.data;
+                if (sequence !== loadSequence || status.load_sequence < minimumServerSequence) return;
+                loadedModelKey = status.loaded ? status.model_key : null;
                 
                 if (status.loaded) {
-                    showStatus('success', `Model loaded: ${status.current_model.name} on ${status.current_model.device}`);
+                    showStatus(loadedModelKey === selectedModelKey ? 'success' : 'warning',
+                        loadedModelKey === selectedModelKey
+                            ? `Model loaded: ${status.model_key} on ${status.current_model.device}`
+                            : 'The loaded model differs from your selection. Load the selected model before predicting.');
                 } else if (status.available) {
                     showStatus('info', 'Model available but not loaded');
                 } else {
@@ -747,6 +943,7 @@
                 }
             } catch (error) {
                 console.error('❌ Failed to get model status:', error);
+                if (sequence === loadSequence) loadedModelKey = null;
             }
         }
 
@@ -761,16 +958,27 @@
                 
                 dataFiles.forEach(file => {
                     const option = document.createElement('option');
-                    option.value = file.path;
+                    option.value = file.id || file.path;
                     option.textContent = `${file.name} (${file.size})`;
                     dataFileSelect.appendChild(option);
                 });
+
+                const requestedDataset = new URLSearchParams(window.location.search).get('dataset');
+                if (requestedDataset !== null) {
+                    const knownFile = dataFiles.find(file => typeof file.id === 'string' && file.id && file.id === requestedDataset);
+                    if (knownFile) {
+                        dataFileSelect.value = knownFile.id;
+                        return true;
+                    }
+                    showStatus('error', 'The linked dataset is not available. Select a listed data file or return to Historical data.');
+                }
                 
                 console.log('✅ Data file list loaded successfully:', dataFiles);
             } catch (error) {
                 console.error('❌ Failed to load data file list:', error);
                 showStatus('error', 'Failed to load data file list');
             }
+            return false;
         }
 
         // Load data file
@@ -781,10 +989,16 @@
                 showStatus('error', 'Please select a data file to load');
                 return;
             }
+            if (predictionBusy) {
+                // A forecast of the loaded dataset is on its way: its answer must not land under another one.
+                showStatus('error', 'A forecast is running. Wait for it to finish before loading another dataset.');
+                return;
+            }
             
             try {
                 showLoading(true);
                 document.getElementById('load-data-btn').disabled = true;
+                clearSelectedData();
                 
                 const response = await axios.post('/api/load-data', {
                     file_path: filePath
@@ -793,13 +1007,10 @@
                 if (response.data.success) {
                     currentDataFile = filePath;
                     currentDataInfo = response.data.data_info;
-                    showDataInfo(response.data.data_info);
                     showStatus('success', response.data.message);
+                    showDataInfo(response.data.data_info);
                     
-                    // Update prediction button status
-                    if (modelLoaded) {
-                        document.getElementById('predict-btn').disabled = false;
-                    }
+                    updatePredictionAvailability();
                     
                     console.log('✅ Data loaded successfully:', response.data.data_info);
                 } else {
@@ -837,6 +1048,12 @@
         function initializeTimeSlider() {
             // Set up slider event listeners
             setupSliderEventListeners();
+            document.getElementById('window-position').addEventListener('input', event => {
+                if (!sliderData || sliderData.windowSize > sliderData.totalRows) return;
+                const maxStart = 1 - sliderData.windowSize / sliderData.totalRows;
+                updateStartHandle(Number(event.target.value) / 1000 * maxStart);
+                updateSliderFromHandles();
+            });
         }
 
         // Set up slider event listeners
@@ -908,9 +1125,9 @@
             const startHandle = document.getElementById('start-handle');
             const selection = document.getElementById('slider-selection');
             
-            // Fixed window size of 520 data points
-            const windowSize = 520;
-            const totalRows = sliderData ? sliderData.totalRows : 1000;
+            if (!sliderData || sliderData.windowSize > sliderData.totalRows) return;
+            const windowSize = sliderData.windowSize;
+            const totalRows = sliderData.totalRows;
             const windowPercentage = windowSize / totalRows;
             
             // Ensure start handle doesn't cause window to exceed data range
@@ -932,9 +1149,9 @@
             const endHandle = document.getElementById('end-handle');
             const selection = document.getElementById('slider-selection');
             
-            // Fixed window size of 520 data points
-            const windowSize = 520;
-            const totalRows = sliderData ? sliderData.totalRows : 1000;
+            if (!sliderData || sliderData.windowSize > sliderData.totalRows) return;
+            const windowSize = sliderData.windowSize;
+            const totalRows = sliderData.totalRows;
             const windowPercentage = windowSize / totalRows;
             
             // Ensure end handle doesn't cause window to exceed data range
@@ -959,7 +1176,7 @@
             const startPercentage = parseFloat(startHandle.style.left) / 100;
             const endPercentage = parseFloat(endHandle.style.left) / 100;
             
-            if (!sliderData) return;
+            if (!sliderData || sliderData.windowSize > sliderData.totalRows) return;
             
             // Calculate selected time range
             const totalTime = sliderData.endDate.getTime() - sliderData.startDate.getTime();
@@ -969,26 +1186,18 @@
             const startDate = new Date(startTime);
             const endDate = new Date(endTime);
             
-            // Update display information
-            document.getElementById('window-start').textContent = `Start: ${startDate.toLocaleDateString()}`;
-            document.getElementById('window-end').textContent = `End: ${endDate.toLocaleDateString()}`;
-            
-            // Display fixed window size
-            document.getElementById('window-size').textContent = `Window Size: 400 + 120 = 520 data points (fixed)`;
-            
-            // Input field values remain fixed
-            document.getElementById('lookback').value = 400;
-            document.getElementById('pred-len').value = 120;
+            document.getElementById('window-start').textContent = `Approx. start: ${startDate.toISOString().slice(0, 10)}`;
+            document.getElementById('window-end').textContent = `Approx. end: ${endDate.toISOString().slice(0, 10)}`;
+            document.getElementById('window-size').textContent = `Window: ${sliderData.lookback} context + ${sliderData.horizon} horizon = ${sliderData.windowSize} observed bars`;
+            const maxStart = 1 - sliderData.windowSize / sliderData.totalRows;
+            document.getElementById('window-position').value = maxStart > 0 ? Math.round(startPercentage / maxStart * 1000) : 0;
         }
 
         // Update slider based on input fields
         function updateSliderFromInputs() {
             if (!sliderData) return;
             
-            // Fixed window size: 400 + 120 = 520 data points
-            const lookback = 400;
-            const predLen = 120;
-            const windowSize = lookback + predLen; // Fixed at 520
+            const windowSize = sliderData.windowSize;
             
             // Calculate slider position
             const totalRows = sliderData.totalRows;
@@ -999,13 +1208,8 @@
                 return;
             }
             
-            // Calculate slider position (default select first half of data)
-            const startPercentage = 0.1; // Start from 10%
-            const endPercentage = startPercentage + (windowSize / totalRows);
-            
-            // Update handle positions
+            const startPercentage = Math.min(0.1, 1 - windowSize / totalRows);
             updateStartHandle(startPercentage);
-            updateEndHandle(endPercentage);
             
             // Update display information
             updateSliderFromHandles();
@@ -1013,11 +1217,29 @@
 
         // Initialize time window slider
         function initializeTimeWindowSlider(dataInfo) {
+            const conditioned = [2, 3].includes(dataInfo.training_schema_version);
+            const hasContext = Number.isInteger(dataInfo.lookback) && dataInfo.lookback > 0;
+            const hasHorizon = Number.isInteger(dataInfo.horizon) && dataInfo.horizon > 0;
+            if (conditioned && (!hasContext || !hasHorizon)) {
+                sliderData = null;
+                document.getElementById('window-position').disabled = true;
+                showStatus('error', 'The registered timeframe is missing its verified context or horizon. Prediction is unavailable.');
+                updatePredictionAvailability();
+                return;
+            }
+            const lookback = hasContext ? dataInfo.lookback : 400;
+            const horizon = hasHorizon ? dataInfo.horizon : 120;
+            document.getElementById('lookback').value = lookback;
+            document.getElementById('pred-len').value = horizon;
+            document.getElementById('lookback-help').textContent = hasContext ? 'Effective context from the verified dataset manifest.' : 'Legacy context: 400 observed bars.';
+            document.getElementById('horizon-help').textContent = hasHorizon ? 'Horizon from the verified dataset manifest, in observed bars.' : 'Legacy horizon: 120 observed bars.';
+            document.getElementById('window-help').textContent = `Choose a ${lookback + horizon}-bar window (${lookback} context + ${horizon} horizon). Date positions are approximate; the server resolves actual observed bars.`;
+            document.getElementById('window-position').disabled = isLatestForecast() || dataInfo.rows < lookback + horizon;
             sliderData = {
                 startDate: new Date(dataInfo.start_date),
                 endDate: new Date(dataInfo.end_date),
                 totalRows: dataInfo.rows,
-                timeframe: dataInfo.timeframe
+                timeframe: dataInfo.timeframe, lookback, horizon, windowSize: lookback + horizon
             };
             
             // Set slider labels
@@ -1025,7 +1247,8 @@
             document.getElementById('max-label').textContent = dataInfo.end_date.split('T')[0];
             
             // Initialize slider position
-            updateSliderFromInputs();
+            if (!isLatestForecast()) updateSliderFromInputs();
+            else if (dataInfo.rows < lookback) showStatus('error', `Latest forecast needs at least ${lookback} observed bars.`);
         }
 
         // Start prediction
@@ -1035,10 +1258,16 @@
                 return;
             }
             
-            if (!modelLoaded) {
-                showStatus('error', 'Please load model first');
+            if (modelLoading || predictionBusy || !selectedModelKey || loadedModelKey !== selectedModelKey) {
+                showStatus('error', 'Load the selected model before predicting');
                 return;
             }
+            if (!sliderData || (isLatestForecast() ? sliderData.lookback : sliderData.windowSize) > sliderData.totalRows) {
+                showStatus('error', 'Load a dataset with enough observed bars for the selected forecast mode.');
+                return;
+            }
+            predictionBusy = true;
+            const requestedFile = currentDataFile;
             
             try {
                 showLoading(true);
@@ -1047,21 +1276,15 @@
                 const lookback = parseInt(document.getElementById('lookback').value);
                 const predLen = parseInt(document.getElementById('pred-len').value);
                 
-                // Get selected time range from time window slider
-                const startHandle = document.getElementById('start-handle');
-                const startPercentage = parseFloat(startHandle.style.left) / 100;
-                
-                if (!sliderData) {
-                    showStatus('error', 'Time window slider not initialized');
-                    return;
+                let startDate;
+                if (!isLatestForecast()) {
+                    const startHandle = document.getElementById('start-handle');
+                    const startPercentage = parseFloat(startHandle.style.left) / 100;
+                    const totalTime = sliderData.endDate.getTime() - sliderData.startDate.getTime();
+                    startDate = new Date(sliderData.startDate.getTime() + totalTime * startPercentage);
                 }
                 
-                // Calculate selected time range
-                const totalTime = sliderData.endDate.getTime() - sliderData.startDate.getTime();
-                const startTime = sliderData.startDate.getTime() + (totalTime * startPercentage);
-                const startDate = new Date(startTime);
-                
-                // Get prediction quality parameters
+                // Get sampling parameters
                 const temperature = parseFloat(document.getElementById('temperature').value);
                 const topP = parseFloat(document.getElementById('top-p').value);
                 const sampleCount = parseInt(document.getElementById('sample-count').value);
@@ -1070,7 +1293,8 @@
                     file_path: currentDataFile,
                     lookback: lookback,
                     pred_len: predLen,
-                    start_date: startDate.toISOString().slice(0, 16), // Format as YYYY-MM-DDTHH:MM
+                    model_key: selectedModelKey,
+                    ...(startDate ? {start_date: startDate.toISOString().slice(0, 16)} : {}),
                     temperature: temperature,
                     top_p: topP,
                     sample_count: sampleCount
@@ -1080,7 +1304,10 @@
                 
                 const response = await axios.post('/api/predict', predictionParams);
                 
-                if (response.data.success) {
+                if (currentDataFile !== requestedFile) {
+                    // The page holds another dataset now (or none): this answer belongs to the one it asked for.
+                    console.log('Forecast dropped: the dataset changed while it ran', requestedFile);
+                } else if (response.data.success) {
                     // Display prediction results
                     displayPredictionResult(response.data);
                     showStatus('success', response.data.message);
@@ -1089,10 +1316,14 @@
                 }
             } catch (error) {
                 console.error('❌ Prediction failed:', error);
-                showStatus('error', `Prediction failed: ${error.response?.data?.error || error.message}`);
+                if (error.response?.status === 409) loadedModelKey = null;
+                if (currentDataFile === requestedFile) {
+                    showStatus('error', `Prediction failed: ${error.response?.data?.error || error.message}`);
+                }
             } finally {
+                predictionBusy = false;
                 showLoading(false);
-                document.getElementById('predict-btn').disabled = false;
+                updatePredictionAvailability();
             }
         }
 
@@ -1100,7 +1331,11 @@
         function displayPredictionResult(result) {
             // Display chart
             const chartData = JSON.parse(result.chart);
-            Plotly.newPlot('chart', chartData.data, chartData.layout);
+            Plotly.newPlot('chart', chartData.data, chartData.layout, {responsive: true});
+            window.showLiveForecast(result);
+            document.getElementById('forecast-result-note').textContent = result.has_comparison
+                ? 'Historical comparison: forecast targets have observed actuals.'
+                : 'Latest forecast: targets follow the last observed bar. No actuals exist for comparison.';
             
             // Display comparison analysis (if actual data exists)
             if (result.has_comparison) {
@@ -1120,53 +1355,28 @@
             
             // Calculate error statistics
             const errorStats = getPredictionQuality(result.prediction_results, result.actual_data);
-            
-            // Display error statistics
-            document.getElementById('mae').textContent = errorStats.mae.toFixed(4);
-            document.getElementById('rmse').textContent = errorStats.rmse.toFixed(4);
-            document.getElementById('mape').textContent = errorStats.mape.toFixed(2);
+            if (!errorStats) {
+                document.getElementById('comparison-data').textContent = 'Incompatible target cohorts; no metrics computed';
+                for (const id of ['mae', 'rmse', 'mape']) document.getElementById(id).textContent = 'Unavailable (incompatible cohorts)';
+                document.getElementById('comparison-tbody').replaceChildren();
+                return;
+            }
+            document.getElementById('mae').textContent = formatForecastMetric(errorStats.mae, 4, errorStats.reasons.mae);
+            document.getElementById('rmse').textContent = formatForecastMetric(errorStats.rmse, 4, errorStats.reasons.rmse);
+            document.getElementById('mape').textContent = formatForecastMetric(errorStats.mape, 2, errorStats.reasons.mape);
             
             // Fill comparison table
             fillComparisonTable(result.prediction_results, result.actual_data);
         }
 
-        // Calculate prediction quality metrics
-        function getPredictionQuality(predictions, actuals) {
-            if (!predictions || !actuals || predictions.length === 0 || actuals.length === 0) {
-                return { mae: 0, rmse: 0, mape: 0 };
-            }
-            
-            const minLen = Math.min(predictions.length, actuals.length);
-            let mae = 0, rmse = 0, mape = 0;
-            
-            for (let i = 0; i < minLen; i++) {
-                const pred = predictions[i];
-                const act = actuals[i];
-                
-                // Use closing price to calculate errors
-                const error = Math.abs(pred.close - act.close);
-                const percentError = (error / act.close) * 100;
-                
-                mae += error;
-                rmse += error * error;
-                mape += percentError;
-            }
-            
-            mae /= minLen;
-            rmse = Math.sqrt(rmse / minLen);
-            mape /= minLen;
-            
-            return { mae, rmse, mape };
-        }
 
                     // Fill comparison table
         function fillComparisonTable(predictions, actuals) {
             const tbody = document.getElementById('comparison-tbody');
             tbody.innerHTML = '';
             
-            const minLen = Math.min(predictions.length, actuals.length);
-            
-            for (let i = 0; i < minLen; i++) {
+            if (!getPredictionQuality(predictions, actuals)) return;
+            for (let i = 0; i < predictions.length; i++) {
                 const pred = predictions[i];
                 const act = actuals[i];
                 
@@ -1196,6 +1406,27 @@
             
             // Prediction button
             document.getElementById('predict-btn').addEventListener('click', startPrediction);
+            document.getElementById('model-select').addEventListener('change', () => {
+                selectedModelKey = document.getElementById('model-select').value;
+                ++loadSequence;
+                loadedModelKey = null;
+                modelLoading = false;
+                document.getElementById('load-model-btn').disabled = false;
+                showLoading(false);
+                updateModelGateLabel();
+                showStatus('info', 'Selection changed. Load the selected model before predicting.');
+                updateTrainedDatasetChoices();
+                updatePredictionAvailability();
+            });
+            document.getElementById('forecast-mode').addEventListener('change', updateForecastMode);
+            document.getElementById('data-file-select').addEventListener('change', () => {
+                clearSelectedData();
+                updateTrainedDatasetChoices();
+            });
+            document.getElementById('trained-dataset-select').addEventListener('change', event => {
+                document.getElementById('data-file-select').value = event.target.value;
+                clearSelectedData();
+            });
             
             // Prediction quality parameter sliders
             document.getElementById('temperature').addEventListener('input', function() {
@@ -1218,10 +1449,7 @@
             statusDiv.textContent = message;
             statusDiv.style.display = 'block';
             
-            // Auto-hide
-            setTimeout(() => {
-                statusDiv.style.display = 'none';
-            }, 5000);
+            // Keep errors and model-binding status visible until the next action.
         }
 
         // Show/hide loading status
@@ -1234,5 +1462,7 @@
             }
         }
     </script>
+    <script src="{{ url_for('static', filename='forecast_metrics.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='receipts.js') }}" defer></script>
 </body>
 </html>

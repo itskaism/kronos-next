@@ -1,0 +1,121 @@
+# Local authorized data only. Required nulls must come from the actual source.
+# These are declared research hypotheses, not optimized or recommended trading parameters.
+schema_version: 1
+study_id: xauusd-multitimeframe-research
+data:
+  path: "${KRONOS_XAUUSD_CSV}"
+  synthetic: false
+  as_of: null
+  contract:
+    instrument: XAUUSD
+    market_type: null
+    feed: null
+    source: null
+    rights_reference: null
+    quote_convention: null
+    price_unit: null
+    timezone: null
+    bar_timestamp: null
+    bar_interval: null
+    volume: absent
+    amount: absent
+    missing_feature_encoding: zero_sentinel
+model_paths:
+  tokenizer: "${KRONOS_TOKENIZER_PATH}"
+  predictor: "${KRONOS_PREDICTOR_PATH}"
+timeframes:
+  M5: [6, 12]
+  M15: [4, 8]
+  H1: [4, 12]
+  H4: [3, 6]
+modes: [pretrained, lora, full]
+seeds: [17, 29, 43]
+max_model_runs: 216
+context:
+  rolling_window: 20
+  trend_threshold: 0.001
+  high_volatility_threshold: 0.02
+  liquidity_spread_threshold_bps: 5
+  require_observed_liquidity: false  # True requires actual bid/ask columns; modeled spread is not evidence.
+  session_transition_cooldown_bars: 1
+  confirmation: {M5: M15, M15: H1, H1: H4}
+  required_factors: []
+  event_blackout_minutes: {before: 30, after: 15}
+  sessions:
+    - {name: Asia, timezone: Asia/Tokyo, open: "09:00", close: "18:00", weekdays: [0, 1, 2, 3, 4]}
+    - {name: London, timezone: Europe/London, open: "08:00", close: "17:00", weekdays: [0, 1, 2, 3, 4]}
+    - {name: New_York, timezone: America/New_York, open: "08:00", close: "17:00", weekdays: [0, 1, 2, 3, 4]}
+# Add only licensed local numeric/event sources. Empty means macro context is unavailable, not benign.
+factor_sources: []
+splits:
+  holdout_start: null
+  train_size: 640
+  calibration_size: 128
+  validation_size: 128
+  step_size: 128
+  embargo: 12
+  mode: rolling
+  max_folds: 3
+training:
+  device: cuda:0
+  lookback: 64
+  epochs: 3
+  batch_size: 8
+  predictor_learning_rate: 0.00004
+  inner_validation_fraction: 0.2
+  adapter_rank: 8
+  adapter_alpha: 8.0
+  tokenizer_policy: frozen
+  num_workers: 0
+forecast:
+  sample_count: 16
+  interval_level: 0.9
+  origin_stride: 1
+  drift_window: 20
+strategies:
+  - name: trend
+    parameters: {lookback: 20, min_confidence: 0.6, min_edge_bps: 2, cost_threshold_bps: 3, require_confirmation: true, stop_atr_multiple: 2, take_profit_multiple: 2, max_holding_bars: 12}
+    parameters_by_timeframe: {H4: {require_confirmation: false}}
+  - name: momentum
+    parameters: {lookback: 20, min_confidence: 0.6, min_edge_bps: 2, cost_threshold_bps: 3, require_confirmation: false, stop_atr_multiple: 2, take_profit_multiple: 2, max_holding_bars: 12}
+  - name: breakout
+    parameters: {lookback: 20, min_confidence: 0.6, min_edge_bps: 2, cost_threshold_bps: 3, breakout_buffer_bps: 1, stop_atr_multiple: 2, take_profit_multiple: 2, max_holding_bars: 12}
+  - name: mean_reversion
+    parameters: {lookback: 20, min_confidence: 0.6, min_edge_bps: 2, cost_threshold_bps: 3, zscore_threshold: 1.5, stop_atr_multiple: 2, take_profit_multiple: 2, max_holding_bars: 12}
+risk:
+  initial_capital: 10000
+  risk_per_trade: 0.005
+  max_gross_exposure: 1.0
+  max_drawdown: 0.1
+  daily_loss_limit: 0.02
+  unit_step: 0.01
+  contract_multiplier: 1.0
+  daily_timezone: America/New_York
+  allow_short: true
+# Explicit scenario, NOT a broker quote or observed transaction cost. Replace using evidence.
+execution:
+  quote_mode: constant_spread
+  source_quote_basis: null
+  spread: null
+  slippage_bps: 1
+  fee_bps: 0
+  swap:
+    timezone: America/New_York
+    time: "17:00"
+    long_per_unit: null
+    short_per_unit: null
+    triple_weekday: 2
+    weekdays: [0, 1, 2, 3, 4]
+selection:
+  objective: trading_metrics.total_return
+  direction: maximize
+  stability_penalty: 1.0
+  min_objective: 0
+  min_trades_per_fold: 20
+  min_total_trades: 60
+  max_drawdown: 0.1
+  min_coverage: 0.8
+  require_baseline_improvement: true
+  baseline: drift
+  baseline_metric: forecast_metrics.mae_price
+  baseline_direction: minimize

@@ -1,0 +1,422 @@
+//! `KronosPredictor.forecast` for one series: history cut, normalisation, autoregressive decode,
+//! de-normalisation and per-path candle repair (`model/kronos.py`), without the KV cache.
+
+use std::path::Path;
+
+use tch::{Device, Kind, Tensor};
+
+use crate::calendar;
+use crate::error::{request, Result};
+use crate::predictor::Kronos;
+use crate::sampling::{
+    draw, probabilities, to_f32_vec, uniform_tensor, SamplingParams, UniformSource,
+};
+use crate::tokenizer::KronosTokenizer;
+
+/// Feature columns, in model order.
+pub const COLUMNS: [&str; 6] = ["open", "high", "low", "close", "volume", "amount"];
+const EPSILON: f32 = 1e-5;
+/// `_validate_request`: batch * samples * (history + horizon + context) token slots at most.
+const TOKEN_SLOT_BOUND: i64 = 2_000_000;
+/// `FORECAST_WORKSPACE_BOUND`, 1 GiB of estimated workspace.
+const WORKSPACE_BOUND: i64 = 1 << 30;
+
+/// One series of bars: wall-clock seconds (see [`calendar`]) and the six feature values.
+#[derive(Clone, Debug)]
+pub struct Series {
+    pub wall_seconds: Vec<i64>,
+    pub values: Vec<[f64; 6]>,
+}
+
+impl Series {
+    /// Builds the six columns from OHLC and optional volume and amount, imputing like
+    /// `forecast_batch`: volume 0 when missing, amount `volume * mean(open, high, low, close)`.
+    pub fn from_columns(
+        wall_seconds: Vec<i64>,
+        ohlc: &[[f64; 4]],
+        volume: Option<&[f64]>,
+        amount: Option<&[f64]>,
+    ) -> Self {
+        let values = ohlc
+            .iter()
+            .enumerate()
+            .map(|(i, &[o, h, l, c])| {
+                let v = volume.map_or(0.0, |v| v[i]);
+                let a = amount.map_or_else(|| v * ((o + h + l + c) / 4.0), |a| a[i]);
+                [o, h, l, c, v, a]
+            })
+            .collect();
+        Self {
+            wall_seconds,
+            values,
+        }
+    }
+}
+
+/// A forecast request; defaults match `KronosPredictor(max_context=512, clip=5)` and `forecast`.
+#[derive(Clone, Debug)]
+pub struct ForecastRequest {
+    pub pred_len: i64,
+    pub sample_count: i64,
+    pub sampling: SamplingParams,
+    /// Wall-clock seconds of the `pred_len` forecast bars.
+    pub future_wall_seconds: Vec<i64>,
+}
+
+/// Normalisation statistics: float32 mean and population std per column.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Normalization {
+    pub mean: [f32; 6],
+    pub std: [f32; 6],
+}
+
+/// Forecast paths `[sample_count, pred_len, 6]` in row-major order, and the sampled token ids
+/// `[pred_len, sample_count]` of each step.
+#[derive(Clone, Debug)]
+pub struct ForecastOutput {
+    pub sample_count: usize,
+    pub pred_len: usize,
+    pub raw: Vec<f32>,
+    pub repaired: Vec<f32>,
+    pub s1_tokens: Vec<i64>,
+    pub s2_tokens: Vec<i64>,
+    pub normalization: Normalization,
+}
+
+impl ForecastOutput {
+    /// Mean over paths of the repaired values, `[pred_len, 6]` (`ForecastResult.mean_frame`).
+    pub fn mean(&self) -> Vec<f32> {
+        let width = self.pred_len * 6;
+        let mut sum = vec![0f32; width];
+        for path in self.repaired.chunks_exact(width) {
+            for (acc, v) in sum.iter_mut().zip(path) {
+                *acc += v;
+            }
+        }
+        sum.iter().map(|v| v / self.sample_count as f32).collect()
+    }
+}
+
+/// numpy's float32 `pairwise_sum` (`loops_utils.h`): sequential below 8 values, eight running sums
+/// up to 128 values, otherwise split near the middle at a multiple of 8.
+fn pairwise_sum(a: &[f32]) -> f32 {
+    let n = a.len();
+    if n < 8 {
+        a.iter().fold(0.0, |acc, v| acc + v)
+    } else if n <= 128 {
+        let mut r = [0f32; 8];
+        r.copy_from_slice(&a[..8]);
+        let whole = n - n % 8;
+        for block in a[8..whole].chunks_exact(8) {
+            for (acc, v) in r.iter_mut().zip(block) {
+                *acc += v;
+            }
+        }
+        let head = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+        a[whole..].iter().fold(head, |acc, v| acc + v)
+    } else {
+        let half = n / 2;
+        let half = half - half % 8;
+        pairwise_sum(&a[..half]) + pairwise_sum(&a[half..])
+    }
+}
+
+/// Mean and population std per column as `x.mean(axis=0)` and `x.std(axis=0)` compute them for the
+/// float32 array of `forecast_batch`. pandas hands over that array column-contiguous, so numpy
+/// reduces each column with its pairwise sum; the result is float32 throughout.
+pub fn normalization(x: &[[f32; 6]]) -> Normalization {
+    let n = x.len() as f32;
+    let column =
+        |j: usize, f: &dyn Fn(f32) -> f32| x.iter().map(|row| f(row[j])).collect::<Vec<_>>();
+    let mean: [f32; 6] = std::array::from_fn(|j| pairwise_sum(&column(j, &|v| v)) / n);
+    let std = std::array::from_fn(|j| {
+        let squares = column(j, &|v| {
+            let d = v - mean[j];
+            d * d
+        });
+        (pairwise_sum(&squares) / n).sqrt()
+    });
+    Normalization { mean, std }
+}
+
+/// `clip((x - mean) / (std + 1e-5), -clip, clip)` in float32.
+pub fn normalize(x: &[[f32; 6]], stats: &Normalization, clip: f32) -> Vec<f32> {
+    x.iter()
+        .flat_map(|row| {
+            (0..6).map(move |j| {
+                ((row[j] - stats.mean[j]) / (stats.std[j] + EPSILON)).clamp(-clip, clip)
+            })
+        })
+        .collect()
+}
+
+/// `enforce_ohlc_invariants` on rows of six values.
+pub fn repair(values: &[f32]) -> Vec<f32> {
+    let mut out = values.to_vec();
+    for row in out.chunks_exact_mut(6) {
+        let (open, close) = (row[0], row[3]);
+        row[1] = row[1].max(open).max(close);
+        row[2] = row[2].min(open).min(close);
+        row[4] = row[4].max(0.0);
+        row[5] = row[5].max(0.0);
+    }
+    out
+}
+
+fn stamps(wall_seconds: &[i64], device: Device) -> Tensor {
+    let flat: Vec<i64> = wall_seconds
+        .iter()
+        .flat_map(|&s| calendar::stamp(s))
+        .collect();
+    Tensor::from_slice(&flat)
+        .view([1, wall_seconds.len() as i64, 5])
+        .to_device(device)
+}
+
+/// Tokenizer and predictor on one device, with the predictor's `max_context` and `clip`.
+pub struct Engine {
+    pub tokenizer: KronosTokenizer,
+    pub model: Kronos,
+    pub max_context: i64,
+    pub clip: f32,
+}
+
+impl Engine {
+    pub fn load(model_dir: &Path, tokenizer_dir: &Path, device: Device) -> Result<Self> {
+        let tokenizer = KronosTokenizer::load(tokenizer_dir, device)?;
+        let model = Kronos::load(model_dir, device)?;
+        let widths = (tokenizer.config.s1_bits, tokenizer.config.s2_bits);
+        if widths != (model.config.s1_bits, model.config.s2_bits) {
+            return Err(crate::Error::Checkpoint {
+                path: model_dir.to_path_buf(),
+                message: format!("token widths {widths:?} of the tokenizer do not match the model"),
+            });
+        }
+        Ok(Self {
+            tokenizer,
+            model,
+            max_context: 512,
+            clip: 5.0,
+        })
+    }
+
+    pub fn device(&self) -> Device {
+        self.model.device()
+    }
+
+    fn validate(&self, series: &Series, req: &ForecastRequest) -> Result<i64> {
+        req.sampling.validate()?;
+        let history = series.values.len().min(self.max_context as usize) as i64;
+        if history == 0 || req.pred_len <= 0 || req.sample_count <= 0 || self.max_context <= 0 {
+            return request("history, pred_len, sample_count and max_context must be positive.");
+        }
+        if !(self.clip.is_finite() && self.clip > 0.0) {
+            return request("clip must be finite and positive.");
+        }
+        if series.wall_seconds.len() != series.values.len() {
+            return request("timestamps and values must have the same length.");
+        }
+        if req.future_wall_seconds.len() as i64 != req.pred_len {
+            return request(format!(
+                "y_timestamp length should equal pred_len={}.",
+                req.pred_len
+            ));
+        }
+        let increasing = |t: &[i64]| t.windows(2).all(|w| w[0] < w[1]);
+        let (last, first_future) = (series.wall_seconds.last(), req.future_wall_seconds.first());
+        if !increasing(&series.wall_seconds)
+            || !increasing(&req.future_wall_seconds)
+            || first_future <= last
+        {
+            return request(
+                "Timestamps must be unique and increasing, the forecast after the context.",
+            );
+        }
+        if req.sample_count * (history + req.pred_len + self.max_context) > TOKEN_SLOT_BOUND {
+            return request("Forecast request exceeds the 2,000,000 token-slot allocation bound.");
+        }
+        let c = &self.model.config;
+        let workspace = req.sample_count * self.max_context * c.d_model * (2 * c.n_layers + 8) * 4
+            + history * self.tokenizer.config.d_model * 32;
+        if workspace > WORKSPACE_BOUND {
+            return request("Forecast request exceeds the 1 GiB estimated workspace bound.");
+        }
+        Ok(history)
+    }
+
+    /// Forecasts `req.sample_count` paths of one series, drawing uniforms from `uniforms` in the order
+    /// of the Python loop: per step, one per path for s1, then one per path for s2.
+    pub fn forecast(
+        &self,
+        series: &Series,
+        req: &ForecastRequest,
+        uniforms: &mut dyn UniformSource,
+    ) -> Result<ForecastOutput> {
+        let history = self.validate(series, req)?;
+        // Rows older than the last max_context are never consumed.
+        let start = series.values.len() - history as usize;
+        let values = &series.values[start..];
+        let mut x = Vec::with_capacity(values.len());
+        for row in values {
+            if !row.iter().all(|v| v.is_finite()) {
+                return request("Input DataFrame contains NaN or infinite price/volume values.");
+            }
+            let row32 = row.map(|v| v as f32);
+            if !row32.iter().all(|v| v.is_finite()) {
+                return request("Input values exceed float32 inference range.");
+            }
+            x.push(row32);
+        }
+        let stats = normalization(&x);
+        let device = self.device();
+        let x_norm = Tensor::from_slice(&normalize(&x, &stats, self.clip))
+            .view([1, history, 6])
+            .to_device(device);
+        let x_stamp = stamps(&series.wall_seconds[start..], device);
+        let y_stamp = stamps(&req.future_wall_seconds, device);
+        let generated = self.generate(&x_norm, &x_stamp, &y_stamp, req, uniforms)?;
+
+        let paths = to_f32_vec(&generated.paths);
+        let raw: Vec<f32> = paths
+            .chunks_exact(6)
+            .flat_map(|row| (0..6).map(move |j| row[j] * (stats.std[j] + EPSILON) + stats.mean[j]))
+            .collect();
+        Ok(ForecastOutput {
+            sample_count: req.sample_count as usize,
+            pred_len: req.pred_len as usize,
+            repaired: repair(&raw),
+            raw,
+            s1_tokens: Vec::<i64>::try_from(&generated.s1.to_device(Device::Cpu).view([-1]))?,
+            s2_tokens: Vec::<i64>::try_from(&generated.s2.to_device(Device::Cpu).view([-1]))?,
+            normalization: stats,
+        })
+    }
+
+    /// `auto_regressive_inference` for one series without the KV cache: normalised context `[1, L, 6]`,
+    /// stamps `[1, L, 5]` and `[1, H, 5]` (int64). Returns paths `[N, H, 6]` in normalised units.
+    pub fn generate(
+        &self,
+        x_norm: &Tensor,
+        x_stamp: &Tensor,
+        y_stamp: &Tensor,
+        req: &ForecastRequest,
+        uniforms: &mut dyn UniformSource,
+    ) -> Result<Generated> {
+        let _guard = tch::no_grad_guard();
+        let n = req.sample_count;
+        let horizon = req.pred_len;
+        let history = x_norm.size()[1];
+        let total = history + horizon;
+        let device = x_norm.device();
+
+        // Encoding is identical across samples in eval mode: encode once, then repeat per path.
+        let (pre, post) = self
+            .tokenizer
+            .encode(&x_norm.clamp(-f64::from(self.clip), f64::from(self.clip)));
+        let full_pre = Tensor::zeros([n, total], (Kind::Int64, device));
+        let full_post = Tensor::zeros([n, total], (Kind::Int64, device));
+        full_pre
+            .narrow(1, 0, history)
+            .copy_(&pre.repeat_interleave_self_int(n, 0, None));
+        full_post
+            .narrow(1, 0, history)
+            .copy_(&post.repeat_interleave_self_int(n, 0, None));
+        let stamps = Tensor::cat(&[x_stamp, y_stamp], 1).repeat_interleave_self_int(n, 0, None);
+        self.model.check_inputs(
+            &full_pre.narrow(1, 0, history),
+            &full_post.narrow(1, 0, history),
+            &stamps.narrow(1, 0, history),
+        )?;
+
+        // Uniforms in the order of the Python loop: per step, one per path for s1, then for s2.
+        let u = uniform_tensor(uniforms, &[horizon, 2, n], device)?;
+        let s1_steps = Tensor::zeros([horizon, n], (Kind::Int64, device));
+        let s2_steps = Tensor::zeros([horizon, n], (Kind::Int64, device));
+        for i in 0..horizon {
+            let end = history + i;
+            let start = (end - self.max_context).max(0);
+            let len = end - start;
+            let (logits, context) = self.model.decode_s1_last(
+                &full_pre.narrow(1, start, len),
+                &full_post.narrow(1, start, len),
+                &stamps.narrow(1, start, len),
+            );
+            let s1 = draw(
+                &probabilities(&logits.select(1, -1), &req.sampling),
+                &u.get(i).get(0),
+            );
+            let logits_post = self.model.decode_s2(&context, &s1.unsqueeze(1));
+            let s2 = draw(
+                &probabilities(&logits_post.select(1, -1), &req.sampling),
+                &u.get(i).get(1),
+            );
+            full_pre.select(1, end).copy_(&s1);
+            full_post.select(1, end).copy_(&s2);
+            s1_steps.select(0, i).copy_(&s1);
+            s2_steps.select(0, i).copy_(&s2);
+        }
+
+        let paths = if horizon <= self.max_context {
+            let start = (total - self.max_context).max(0);
+            let decoded = self.tokenizer.decode(
+                &full_pre.narrow(1, start, total - start),
+                &full_post.narrow(1, start, total - start),
+            );
+            decoded.narrow(1, decoded.size()[1] - horizon, horizon)
+        } else {
+            let rows: Vec<Tensor> = (0..horizon)
+                .map(|i| {
+                    let end = history + i + 1;
+                    let start = (end - self.max_context).max(0);
+                    let decoded = self.tokenizer.decode(
+                        &full_pre.narrow(1, start, end - start),
+                        &full_post.narrow(1, start, end - start),
+                    );
+                    decoded.select(1, -1)
+                })
+                .collect();
+            Tensor::stack(&rows, 1)
+        };
+        Ok(Generated {
+            paths,
+            s1: s1_steps,
+            s2: s2_steps,
+        })
+    }
+}
+
+/// Output of [`Engine::generate`]: normalised paths `[N, H, 6]` and token ids `[H, N]`.
+pub struct Generated {
+    pub paths: Tensor,
+    pub s1: Tensor,
+    pub s2: Tensor,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repair_encloses_open_and_close() {
+        let row = [10.0f32, 9.0, 11.0, 12.0, -1.0, -2.0];
+        assert_eq!(repair(&row), vec![10.0, 12.0, 10.0, 12.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn normalization_is_population_std() {
+        let x = [[1.0f32; 6], [3.0; 6]];
+        let stats = normalization(&x);
+        assert_eq!(stats.mean, [2.0; 6]);
+        assert_eq!(stats.std, [1.0; 6]);
+        let norm = normalize(&x, &stats, 5.0);
+        assert!((norm[0] + 1.0 / (1.0 + EPSILON)).abs() < 1e-7);
+    }
+
+    #[test]
+    fn missing_volume_and_amount_are_imputed() {
+        let s = Series::from_columns(vec![0], &[[1.0, 4.0, 1.0, 2.0]], None, None);
+        assert_eq!(s.values[0], [1.0, 4.0, 1.0, 2.0, 0.0, 0.0]);
+        let s = Series::from_columns(vec![0], &[[1.0, 4.0, 1.0, 2.0]], Some(&[2.0]), None);
+        assert_eq!(s.values[0][5], 4.0);
+    }
+}

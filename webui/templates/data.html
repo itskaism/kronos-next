@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>XAUUSD data | Kronos</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='research.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='qdm.css') }}">
+    <script defer src="{{ url_for('static', filename='qdm.js') }}"></script>
+</head>
+<body class="qdm-workspace">
+    <a class="skip-link" href="#data-main">Skip to data workspace</a>
+    <div class="container">
+        <header class="header">
+            <nav aria-label="Main navigation">
+                <a href="/">Forecast workspace</a>
+                <a href="/research">Research reports</a>
+                <span aria-current="page">Historical data</span>
+                <a href="/training">Training</a>
+            </nav>
+            <h1>XAUUSD historical data</h1>
+            <p>Publish M1 bars or acquire real bid/ask ticks. Prepare curated bars and fine-tune a pretrained model in Training.</p>
+        </header>
+        <main id="data-main" tabindex="-1">
+            <div class="qdm-columns">
+                <section class="panel" aria-labelledby="acquisition-heading">
+                    <div class="section-heading">
+                        <h2 id="acquisition-heading">Manage history</h2>
+                        <button id="qdm-refresh" class="qdm-secondary" type="button" disabled>Refresh status</button>
+                    </div>
+                    <p id="qdm-status" class="notice" role="status" aria-live="polite" aria-atomic="true">Loading QDM configuration and published data…</p>
+                    <p id="qdm-error" class="notice error" role="alert" hidden></p>
+                    <form id="qdm-form" aria-describedby="qdm-scope">
+                        <label for="qdm-timeframe">Acquisition timeframe</label>
+                        <select id="qdm-timeframe" name="timeframe" disabled aria-describedby="qdm-scope qdm-runtime"><option value="M1">M1 bars</option><option value="tick">Real bid/ask ticks</option></select>
+                        <p id="qdm-scope">Loading supported acquisition range…</p>
+                        <p id="qdm-runtime" class="muted">Loading runtime configuration…</p>
+                        <label for="qdm-parallelism">Download parallelism</label>
+                        <input id="qdm-parallelism" name="parallelism" type="number" step="1" inputmode="numeric" required disabled aria-describedby="qdm-parallelism-help">
+                        <p id="qdm-parallelism-help" class="muted">Server limits and default are loading.</p>
+                        <div id="qdm-tick-scope" class="notice" hidden>
+                            <p><strong>Downloads all provider-available tick history.</strong> This may require substantial time and storage. No acquisition date bounds are available.</p>
+                            <label class="qdm-confirm-label" for="qdm-confirm-ticks"><input id="qdm-confirm-ticks" type="checkbox" disabled> I intend to acquire the full available tick history.</label>
+                            <p class="muted">This acknowledgement is not needed to publish existing cached ticks.</p>
+                        </div>
+                        <div class="qdm-actions">
+                            <button id="qdm-download" type="submit" name="action" value="download" disabled>Update and publish</button>
+                            <button id="qdm-publish" class="qdm-secondary" type="submit" name="action" value="publish" disabled>Publish cached history</button>
+                        </div>
+                    </form>
+                    <p id="qdm-action-help" class="muted qdm-action-help">Update downloads history, exports and validates it, then publishes it. Publish cached history only exports and publishes existing source data; it does not acquire new history.</p>
+                    <p class="muted">One acquisition job can run at a time. These actions do not train a model or place trades. Raw ticks are not OHLC model inputs.</p>
+                </section>
+                <section id="qdm-job-panel" class="panel" aria-labelledby="job-heading">
+                    <div class="section-heading">
+                        <h2 id="job-heading">Latest job</h2>
+                        <button id="qdm-cancel" class="qdm-secondary" type="button" disabled hidden>Cancel job</button>
+                    </div>
+                    <p id="qdm-job-empty" class="muted">Job history is loading.</p>
+                    <div id="qdm-job" hidden>
+                        <p id="qdm-job-state" class="qdm-state"></p>
+                        <p id="qdm-job-message"></p>
+                        <p id="qdm-job-error" class="notice error" hidden></p>
+                        <label id="qdm-progress-label" for="qdm-progress">Observed phase progress</label>
+                        <progress id="qdm-progress" max="100" value="0" hidden></progress>
+                        <p id="qdm-progress-text" class="muted"></p>
+                        <dl class="qdm-facts">
+                            <div><dt>Action</dt><dd id="qdm-job-action"></dd></div>
+                            <div><dt>Parallelism</dt><dd id="qdm-job-parallelism"></dd></div>
+                            <div><dt>Materialized bytes</dt><dd id="qdm-job-bytes"></dd></div>
+                            <div><dt>Measured write rate</dt><dd id="qdm-job-rate"></dd></div>
+                            <div><dt>Elapsed</dt><dd id="qdm-job-elapsed"></dd></div>
+                            <div><dt>Last observation (UTC)</dt><dd id="qdm-job-updated"></dd></div>
+                        </dl>
+                        <p class="muted">Write rate measures materialized output, not network goodput. Progress is phase-specific; a download reaching 100% does not mean publication is complete.</p>
+                    </div>
+                    <p id="qdm-poll-note" class="muted">Status refreshes automatically only while a managed job is active. Hidden tabs pause polling.</p>
+                </section>
+            </div>
+            <section class="panel" aria-labelledby="dataset-heading">
+                <div class="section-heading">
+                    <h2 id="dataset-heading">Published M1 bars</h2>
+                    <a id="qdm-use-dataset" class="qdm-forecast-link" hidden>Use in forecast</a>
+                </div>
+                <p id="qdm-dataset-empty" class="muted">Published dataset metadata is loading.</p>
+                <div id="qdm-dataset" hidden>
+                    <p class="muted">Coverage describes observed bars, not a complete trading calendar. A new job does not replace this dataset until publication succeeds.</p>
+                    <dl class="qdm-facts qdm-dataset-facts">
+                        <div><dt>Market / timeframe</dt><dd id="qdm-dataset-market"></dd></div>
+                        <div><dt>Observed rows</dt><dd id="qdm-dataset-rows"></dd></div>
+                        <div><dt>First bar (UTC)</dt><dd id="qdm-dataset-start"></dd></div>
+                        <div><dt>Last bar (UTC)</dt><dd id="qdm-dataset-end"></dd></div>
+                        <div><dt>Canonical file size</dt><dd id="qdm-dataset-bytes"></dd></div>
+                        <div><dt>Indexed access</dt><dd id="qdm-dataset-indexed"></dd></div>
+                    </dl>
+                    <h3>Quality and interpretation</h3>
+                    <p id="qdm-volume-policy"></p>
+                    <ul id="qdm-quality-notes"></ul>
+                    <p class="muted">Missing bars are not filled. Full-calendar completeness and the source volume unit are not established. Publishing data does not establish training eligibility or predictive validity.</p>
+                    <details>
+                        <summary>Dataset identity</summary>
+                        <dl class="evidence">
+                            <dt>File ID</dt><dd id="qdm-dataset-id"></dd>
+                            <dt>SHA-256</dt><dd id="qdm-dataset-sha"></dd>
+                        </dl>
+                    </details>
+                </div>
+            </section>
+            <section class="panel" aria-labelledby="ticks-heading">
+                <div class="section-heading"><h2 id="ticks-heading">Published real ticks</h2><a id="qdm-train-ticks" class="qdm-forecast-link" hidden>Prepare bars in Training</a></div>
+                <p id="qdm-ticks-empty" class="muted">Tick metadata is loading.</p>
+                <div id="qdm-ticks" hidden>
+                    <p>Observed bid/ask quotes, not reconstructed M1 bars. Raw tick files are not offered to the forecast model; derive curated bars in Training first.</p>
+                    <dl class="qdm-facts qdm-dataset-facts">
+                        <div><dt>Observed ticks</dt><dd id="qdm-ticks-rows"></dd></div><div><dt>First tick (UTC)</dt><dd id="qdm-ticks-start"></dd></div><div><dt>Last tick (UTC)</dt><dd id="qdm-ticks-end"></dd></div>
+                        <div><dt>Price basis</dt><dd id="qdm-ticks-basis"></dd></div><div><dt>Published size</dt><dd id="qdm-ticks-bytes"></dd></div><div><dt>Volume interpretation</dt><dd id="qdm-ticks-volume"></dd></div>
+                    </dl>
+                    <details><summary>Tick dataset identity</summary><dl class="evidence"><dt>File ID</dt><dd id="qdm-ticks-id"></dd><dt>SHA-256</dt><dd id="qdm-ticks-sha"></dd></dl></details>
+                    <div class="section-heading qdm-preview-heading"><h3>Bounded tick preview</h3><button id="qdm-ticks-preview" class="qdm-secondary" type="button">Load 20 observed ticks</button></div>
+                    <p id="qdm-ticks-preview-status" class="muted" role="status" aria-live="polite">Preview is loaded on request, not on every status refresh.</p>
+                    <div id="qdm-ticks-table" class="table-scroll" tabindex="0" role="region" aria-label="Observed bid and ask tick preview" hidden><table><caption>First 20 observed ticks at most · UTC timestamps · side volumes are not exported</caption><thead><tr><th scope="col">Timestamp (UTC)</th><th scope="col">Bid</th><th scope="col">Ask</th><th scope="col">Bid volume</th><th scope="col">Ask volume</th></tr></thead><tbody id="qdm-ticks-body"></tbody></table></div>
+                </div>
+            </section>
+            <noscript><section class="panel"><h2>JavaScript is required to manage QDM jobs</h2><p>No job has been started by this page. You can inspect the read-only <a href="/api/qdm/status">QDM status API</a>.</p></section></noscript>
+        </main>
+    </div>
+</body>
+</html>

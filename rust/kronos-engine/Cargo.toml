@@ -1,0 +1,14 @@
+[package]
+name = "kronos-engine"
+description = "Inference engine for the Kronos time-series foundation model on libtorch (tch)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+
+[dependencies]
+tch.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

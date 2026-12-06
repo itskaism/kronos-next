@@ -1,0 +1,78 @@
+# User-owned XAUUSD bars only. Fill null semantics and boundaries from the feed.
+# See finetune_csv/README.md. No data or checkpoint downloads are performed.
+data:
+  data_path: "${KRONOS_XAUUSD_CSV}"
+  contract:
+    instrument: "XAUUSD"
+    market_type: null  # otc_spot or cfd; not exchange-traded GC futures
+    feed: null  # Broker/provider and source export identity
+    quote_convention: null  # bid, ask, or mid, as documented by the source
+    price_unit: null  # Declare the source's unit; do not infer from the symbol
+    timezone: null  # IANA timezone used for timestamps and calendar features
+    bar_timestamp: null  # open or close; input timestamps are not shifted
+    bar_interval: null  # Fixed duration, e.g. 5min, matching the source
+    volume: "absent"  # OHLC-only: omit volume from CSV; tick_count/real_volume require evidence
+    amount: "absent"  # Never manufacture turnover from OHLC * tick counts
+    missing_feature_encoding: "zero_sentinel"  # Not observed zero; excluded from reconstruction loss
+  lookback_window: 463  # lookback + predict + 1 must not exceed max_context: 463 + 48 + 1 = 512
+  predict_window: 48
+  max_context: 512
+  clip: 5.0
+
+  # Required: select boundaries only after inspecting the actual available bars.
+  split_mode: "time"
+  train_end_time: null
+  val_end_time: null
+  test_end_time: null
+
+  # Used only when split_mode is "ratio".
+  train_ratio: 0.8
+  val_ratio: 0.1
+  test_ratio: 0.1
+
+training:
+  tokenizer_epochs: 30
+  basemodel_epochs: 20
+  batch_size: 32
+  log_interval: 50
+  num_workers: 6
+  seed: 42
+  tokenizer_learning_rate: 0.0002
+  predictor_learning_rate: 0.000001
+  adam_beta1: 0.9
+  adam_beta2: 0.95
+  adam_weight_decay: 0.1
+  accumulation_steps: 1
+  # Resume accepts a committed checkpoint directory or its parent resume directory.
+  # Use the same original data/cohort, model bases, training settings and world size.
+  resume_from: null
+  checkpoint_interval: 0  # Optimizer steps; epoch-end checkpoints are always saved.
+  stop_after_step: 0  # Absolute optimizer step; reset to zero when continuing.
+  persistent_workers: false
+  adapter_rank: 0  # Predictor-only LoRA; zero keeps full fine-tuning.
+  adapter_alpha: 1.0
+
+model_paths:
+  # Existing local checkpoints, not remote model IDs.
+  pretrained_tokenizer: "${KRONOS_TOKENIZER_PATH}"
+  pretrained_predictor: "${KRONOS_PREDICTOR_PATH}"
+  exp_name: "xauusd"
+  base_path: "${KRONOS_OUTPUT_DIR}/finetune_csv"
+
+  # Leave empty to derive paths from base_path and exp_name.
+  base_save_path: ""
+  finetuned_tokenizer: ""
+  tokenizer_save_name: "tokenizer"
+  basemodel_save_name: "basemodel"
+
+experiment:
+  name: "kronos_xauusd_finetune"
+  description: "User-owned XAUUSD bars with explicitly declared feed semantics"
+  use_comet: false
+  train_tokenizer: true
+  train_basemodel: true
+  skip_existing: false
+
+device:
+  use_cuda: true
+  device_id: 0

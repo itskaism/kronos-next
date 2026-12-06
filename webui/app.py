@@ -5,29 +5,139 @@ import json
 import plotly.graph_objects as go
 import plotly.utils
 from flask import Flask, render_template, request, jsonify
-from flask_cors import CORS
+from flask.json.provider import DefaultJSONProvider
 import sys
 import warnings
-import datetime
+from pathlib import Path
+import gc
+import threading
+from functools import wraps
+import hashlib
+from io import BytesIO
 warnings.filterwarnings('ignore')
 
 # Add project root directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 try:
+    from .cors_config import configure_cors
+    from .persistence import save_prediction_results, receipt_store
+    from .safe_files import DEFAULT_DATA_DIR, list_data_files, resolve_data_file_id, training_provenance, read_training_frame
+    from .windowing import select_prediction_window, validate_prediction_size, future_timestamps
+    from .data_access import managed_file_id, managed_metadata, managed_prediction_window
+    from .qdm_routes import bp as qdm_blueprint
+    from .training_routes import bp as training_blueprint, training_manager
+except ImportError:  # Allow running app.py directly from the webui directory.
+    from cors_config import configure_cors
+    from persistence import save_prediction_results, receipt_store
+    from safe_files import DEFAULT_DATA_DIR, list_data_files, resolve_data_file_id, training_provenance, read_training_frame
+    from windowing import select_prediction_window, validate_prediction_size, future_timestamps
+    from data_access import managed_file_id, managed_metadata, managed_prediction_window
+    from qdm_routes import bp as qdm_blueprint
+    from training_routes import bp as training_blueprint, training_manager
+
+from kronos_ops.forecast_receipt import build_forecast_receipt, compare_receipts, receipt_view
+from kronos_ops.research_reports import (
+    list_research_reports, load_research_report, research_report_view,
+)
+from kronos_ops.training_jobs import TrainingJobError
+from kronos_ops.local_io import read_regular_bytes_nofollow
+
+try:
     from model import Kronos, KronosTokenizer, KronosPredictor
     MODEL_AVAILABLE = True
 except ImportError:
     MODEL_AVAILABLE = False
-    print("Warning: Kronos model cannot be imported, will use simulated data for demonstration")
+    print("Warning: Kronos model cannot be imported; forecasting is unavailable")
 
-app = Flask(__name__)
-CORS(app)
+class StrictJSONProvider(DefaultJSONProvider):
+    """Reject non-finite values from every Flask JSON response."""
+
+    def dumps(self, obj, **kwargs):
+        kwargs["allow_nan"] = False
+        return super().dumps(obj, **kwargs)
+
+
+class StrictJSONFlask(Flask):
+    json_provider_class = StrictJSONProvider
+
+
+app = StrictJSONFlask(__name__)
+_cors_origins = [origin.strip() for origin in os.getenv('KRONOS_CORS_ORIGINS', '').split(',') if origin.strip()]
+configure_cors(app, _cors_origins)
+app.config['KRONOS_RESEARCH_REPORT_DIR'] = os.getenv('KRONOS_RESEARCH_REPORT_DIR')
+app.config['KRONOS_DATA_DIR'] = os.getenv('KRONOS_DATA_DIR') or str(DEFAULT_DATA_DIR)
+app.register_blueprint(qdm_blueprint)
+app.register_blueprint(training_blueprint)
 
 # Global variables to store models
 tokenizer = None
 model = None
 predictor = None
+_model_lock = threading.RLock()
+_loaded_model_identity = None
+_loaded_model_key = None
+_model_load_sequence = 0
+
+
+def _model_binding():
+    return {
+        "model_key": _loaded_model_key if predictor is not None else None,
+        "load_sequence": _model_load_sequence,
+        "checkpoint_identity": (
+            _loaded_model_identity or getattr(predictor, "_pinned_checkpoints", None)
+        ) if predictor is not None else None,
+    }
+
+
+def _training_error(exc):
+    status = {"invalid_request": 400, "not_found": 404, "busy": 409, "integrity": 409}.get(exc.code, 503)
+    return jsonify(error=str(exc), error_code=exc.code), status
+
+
+def _model_operation(*, requested_device=False):
+    def decorate(function):
+        @wraps(function)
+        def guarded(*args, **kwargs):
+            with _model_lock:
+                if requested_device:
+                    body = request.get_json(silent=True)
+                    device = body.get("device", "cpu") if isinstance(body, dict) else "cpu"
+                else:
+                    device = str(predictor.device) if predictor is not None else "cpu"
+                if str(device) in {"cpu", "mps", "mps:0"}:
+                    return function(*args, **kwargs)
+                try:
+                    with training_manager().inference_guard(device):
+                        return function(*args, **kwargs)
+                except TrainingJobError as exc:
+                    return _training_error(exc)
+                except OSError:
+                    return _training_error(TrainingJobError("storage", "CUDA lease storage is unavailable"))
+        return guarded
+    return decorate
+
+
+def _release_forecast_gpu():
+    global tokenizer, model, predictor, _loaded_model_identity
+    with _model_lock:
+        if predictor is None or not str(predictor.device).startswith("cuda"):
+            return
+        predictor = model = tokenizer = None
+        _loaded_model_identity = None
+        gc.collect()
+        import torch
+        torch.cuda.empty_cache()
+
+
+app.config["KRONOS_TRAINING_BEFORE_START"] = _release_forecast_gpu
+
+# Full Hub revisions of the checkpoints listed in evidence/checkpoint-manifest.json; other
+# repositories load from the Hub's default branch.
+PINNED_HUB_REVISIONS = {
+    'NeoQuasar/Kronos-small': '901c26c1332695a2a8f243eb2f37243a37bea320',
+    'NeoQuasar/Kronos-Tokenizer-base': '0e0117387f39004a9016484a186a908917e22426',
+}
 
 # Available model configurations
 AVAILABLE_MODELS = {
@@ -37,7 +147,7 @@ AVAILABLE_MODELS = {
         'tokenizer_id': 'NeoQuasar/Kronos-Tokenizer-2k',
         'context_length': 2048,
         'params': '4.1M',
-        'description': 'Lightweight model, suitable for fast prediction'
+        'description': '4.1M parameters; context up to 2048 bars'
     },
     'kronos-small': {
         'name': 'Kronos-small',
@@ -45,7 +155,7 @@ AVAILABLE_MODELS = {
         'tokenizer_id': 'NeoQuasar/Kronos-Tokenizer-base',
         'context_length': 512,
         'params': '24.7M',
-        'description': 'Small model, balanced performance and speed'
+        'description': '24.7M parameters; context up to 512 bars'
     },
     'kronos-base': {
         'name': 'Kronos-base',
@@ -53,37 +163,65 @@ AVAILABLE_MODELS = {
         'tokenizer_id': 'NeoQuasar/Kronos-Tokenizer-base',
         'context_length': 512,
         'params': '102.3M',
-        'description': 'Base model, provides better prediction quality'
+        'description': '102.3M parameters; slower per forecast than the smaller models'
     }
 }
 
 def load_data_files():
-    """Scan data directory and return available data files"""
-    data_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
-    data_files = []
-    
-    if os.path.exists(data_dir):
-        for file in os.listdir(data_dir):
-            if file.endswith(('.csv', '.feather')):
-                file_path = os.path.join(data_dir, file)
-                file_size = os.path.getsize(file_path)
-                data_files.append({
-                    'name': file,
-                    'path': file_path,
-                    'size': f"{file_size / 1024:.1f} KB" if file_size < 1024*1024 else f"{file_size / (1024*1024):.1f} MB"
-                })
-    
-    return data_files
+    """Scan data directory and return available data files without exposing absolute paths."""
+    return list_data_files(app.config['KRONOS_DATA_DIR'])
+
+def _curated_attributes(curated):
+    contract = curated['contract']
+    attributes = {
+        'instrument': contract['instrument'], 'source': 'QDM-derived training bars',
+        'dataset_sha256': curated['sha256'], 'source_sha256': curated['source_sha256'],
+        'volume_policy': 'absent; zero sentinel, not observed zero liquidity',
+        'timestamp_semantics': contract['bar_timestamp'],
+        'timeframe': curated.get('timeframe', contract['bar_interval']),
+        'quality_issues': [curated.get('window_policy', 'Observed closed bars; gaps are not synthesized')],
+    }
+    if curated.get('schema_version') in (2, 3):
+        attributes.update(
+            schema_version=curated['schema_version'], training_schema_version=curated['schema_version'],
+            conditioning_timeframe=curated['timeframe'],
+            lookback=curated['lookback'], horizon=curated['horizon'],
+            curated_identity=curated['identity'], parent_identity=curated['parent_identity'],
+        )
+    return attributes
+
 
 def load_data_file(file_path):
-    """Load data file"""
+    """Resolve the selection, then parse bytes from one no-follow file read."""
     try:
-        if file_path.endswith('.csv'):
-            df = pd.read_csv(file_path)
-        elif file_path.endswith('.feather'):
-            df = pd.read_feather(file_path)
+        try:
+            resolved_path = resolve_data_file_id(file_path, app.config['KRONOS_DATA_DIR'])
+            if managed_file_id(resolved_path, app.config['KRONOS_DATA_DIR']):
+                return None, "Managed datasets require an indexed prediction window"
+        except ValueError as e:
+            return None, str(e)
+        curated = training_provenance(resolved_path, app.config['KRONOS_DATA_DIR'])
+
+        if curated:
+            try:
+                payload = read_regular_bytes_nofollow(resolved_path)
+                if payload is None or hashlib.sha256(payload).hexdigest() != curated['sha256']:
+                    return None, "Curated dataset changed during loading"
+            except OSError:
+                return None, "Curated dataset changed during loading"
+            df = pd.read_csv(BytesIO(payload))
+            del payload
         else:
-            return None, "Unsupported file format"
+            payload = read_regular_bytes_nofollow(resolved_path)
+            if payload is None:
+                return None, "Data file not found"
+            if resolved_path.suffix.lower() == '.csv':
+                df = pd.read_csv(BytesIO(payload))
+            elif resolved_path.suffix.lower() == '.feather':
+                df = pd.read_feather(BytesIO(payload))
+            else:
+                return None, "Unsupported file format"
+            del payload
         
         # Check required columns
         required_cols = ['open', 'high', 'low', 'close']
@@ -99,8 +237,7 @@ def load_data_file(file_path):
             # If column name is 'date', rename it to 'timestamps'
             df['timestamps'] = pd.to_datetime(df['date'])
         else:
-            # If no timestamp column exists, create one
-            df['timestamps'] = pd.date_range(start='2024-01-01', periods=len(df), freq='1H')
+            return None, "Missing timestamp column: provide timestamps, timestamp or date; timestamps are never fabricated"
         
         # Ensure numeric columns are numeric type
         for col in ['open', 'high', 'low', 'close']:
@@ -115,142 +252,42 @@ def load_data_file(file_path):
             df['amount'] = pd.to_numeric(df['amount'], errors='coerce')
         
         # Remove rows containing NaN values
+        input_rows = len(df)
         df = df.dropna()
+        df.attrs['quality_issues'] = (
+            [f'Dropped {input_rows - len(df)} rows containing missing or nonnumeric values before selecting the forecast window']
+            if input_rows != len(df) else []
+        )
+        if curated:
+            if input_rows != len(df) or len(df) != curated['rows']:
+                return None, "Curated dataset rows do not match its validated provenance"
+            df.attrs.update(_curated_attributes(curated))
         
         return df, None
         
     except Exception as e:
         return None, f"Failed to load file: {str(e)}"
 
-def save_prediction_results(file_path, prediction_type, prediction_results, actual_data, input_data, prediction_params):
-    """Save prediction results to file"""
-    try:
-        # Create prediction results directory
-        results_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'prediction_results')
-        os.makedirs(results_dir, exist_ok=True)
-        
-        # Generate filename
-        timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
-        filename = f'prediction_{timestamp}.json'
-        filepath = os.path.join(results_dir, filename)
-        
-        # Prepare data for saving
-        save_data = {
-            'timestamp': datetime.datetime.now().isoformat(),
-            'file_path': file_path,
-            'prediction_type': prediction_type,
-            'prediction_params': prediction_params,
-            'input_data_summary': {
-                'rows': len(input_data),
-                'columns': list(input_data.columns),
-                'price_range': {
-                    'open': {'min': float(input_data['open'].min()), 'max': float(input_data['open'].max())},
-                    'high': {'min': float(input_data['high'].min()), 'max': float(input_data['high'].max())},
-                    'low': {'min': float(input_data['low'].min()), 'max': float(input_data['low'].max())},
-                    'close': {'min': float(input_data['close'].min()), 'max': float(input_data['close'].max())}
-                },
-                'last_values': {
-                    'open': float(input_data['open'].iloc[-1]),
-                    'high': float(input_data['high'].iloc[-1]),
-                    'low': float(input_data['low'].iloc[-1]),
-                    'close': float(input_data['close'].iloc[-1])
-                }
-            },
-            'prediction_results': prediction_results,
-            'actual_data': actual_data,
-            'analysis': {}
-        }
-        
-        # If actual data exists, perform comparison analysis
-        if actual_data and len(actual_data) > 0:
-            # Calculate continuity analysis
-            if len(prediction_results) > 0 and len(actual_data) > 0:
-                last_pred = prediction_results[0]  # First prediction point
-            first_actual = actual_data[0]      # First actual point
-                
-            save_data['analysis']['continuity'] = {
-                    'last_prediction': {
-                        'open': last_pred['open'],
-                        'high': last_pred['high'],
-                        'low': last_pred['low'],
-                        'close': last_pred['close']
-                    },
-                    'first_actual': {
-                        'open': first_actual['open'],
-                        'high': first_actual['high'],
-                        'low': first_actual['low'],
-                        'close': first_actual['close']
-                    },
-                    'gaps': {
-                        'open_gap': abs(last_pred['open'] - first_actual['open']),
-                        'high_gap': abs(last_pred['high'] - first_actual['high']),
-                        'low_gap': abs(last_pred['low'] - first_actual['low']),
-                        'close_gap': abs(last_pred['close'] - first_actual['close'])
-                    },
-                    'gap_percentages': {
-                        'open_gap_pct': (abs(last_pred['open'] - first_actual['open']) / first_actual['open']) * 100,
-                        'high_gap_pct': (abs(last_pred['high'] - first_actual['high']) / first_actual['high']) * 100,
-                        'low_gap_pct': (abs(last_pred['low'] - first_actual['low']) / first_actual['low']) * 100,
-                        'close_gap_pct': (abs(last_pred['close'] - first_actual['close']) / first_actual['close']) * 100
-                    }
-                }
-        
-        # Save to file
-        with open(filepath, 'w', encoding='utf-8') as f:
-            json.dump(save_data, f, indent=2, ensure_ascii=False)
-        
-        print(f"Prediction results saved to: {filepath}")
-        return filepath
-        
-    except Exception as e:
-        print(f"Failed to save prediction results: {e}")
-        return None
-
-def create_prediction_chart(df, pred_df, lookback, pred_len, actual_df=None, historical_start_idx=0):
-    """Create prediction chart"""
-    # Use specified historical data start position, not always from the beginning of df
-    if historical_start_idx + lookback + pred_len <= len(df):
-        # Display lookback historical points + pred_len prediction points starting from specified position
-        historical_df = df.iloc[historical_start_idx:historical_start_idx+lookback]
-        prediction_range = range(historical_start_idx+lookback, historical_start_idx+lookback+pred_len)
-    else:
-        # If data is insufficient, adjust to maximum available range
-        available_lookback = min(lookback, len(df) - historical_start_idx)
-        available_pred_len = min(pred_len, max(0, len(df) - historical_start_idx - available_lookback))
-        historical_df = df.iloc[historical_start_idx:historical_start_idx+available_lookback]
-        prediction_range = range(historical_start_idx+available_lookback, historical_start_idx+available_lookback+available_pred_len)
-    
-    # Create chart
+def create_prediction_chart(pred_df, prediction_window):
+    """Chart the exact context and target timestamps used by the model."""
+    historical_df = prediction_window.x_df
+    historical_timestamps = prediction_window.x_timestamp
+    pred_timestamps = prediction_window.y_timestamp
+    actual_df = prediction_window.actual_df
     fig = go.Figure()
-    
-    # Add historical data (candlestick chart)
+
     fig.add_trace(go.Candlestick(
-        x=historical_df['timestamps'] if 'timestamps' in historical_df.columns else historical_df.index,
+        x=historical_timestamps,
         open=historical_df['open'],
         high=historical_df['high'],
         low=historical_df['low'],
         close=historical_df['close'],
-        name='Historical Data (400 data points)',
+        name=f'Historical Data ({len(historical_df)} data points)',
         increasing_line_color='#26A69A',
         decreasing_line_color='#EF5350'
     ))
-    
-    # Add prediction data (candlestick chart)
+
     if pred_df is not None and len(pred_df) > 0:
-        # Calculate prediction data timestamps - ensure continuity with historical data
-        if 'timestamps' in df.columns and len(historical_df) > 0:
-            # Start from the last timestamp of historical data, create prediction timestamps with the same time interval
-            last_timestamp = historical_df['timestamps'].iloc[-1]
-            time_diff = df['timestamps'].iloc[1] - df['timestamps'].iloc[0] if len(df) > 1 else pd.Timedelta(hours=1)
-            
-            pred_timestamps = pd.date_range(
-                start=last_timestamp + time_diff,
-                periods=len(pred_df),
-                freq=time_diff
-            )
-        else:
-            # If no timestamps, use index
-            pred_timestamps = range(len(historical_df), len(historical_df) + len(pred_df))
         
         fig.add_trace(go.Candlestick(
             x=pred_timestamps,
@@ -258,32 +295,14 @@ def create_prediction_chart(df, pred_df, lookback, pred_len, actual_df=None, his
             high=pred_df['high'],
             low=pred_df['low'],
             close=pred_df['close'],
-            name='Prediction Data (120 data points)',
+            name=f'Repaired path mean ({len(pred_df)} targets)<br>Not a sampled path',
             increasing_line_color='#66BB6A',
             decreasing_line_color='#FF7043'
         ))
     
     # Add actual data for comparison (if exists)
     if actual_df is not None and len(actual_df) > 0:
-        # Actual data should be in the same time period as prediction data
-        if 'timestamps' in df.columns:
-            # Actual data should use the same timestamps as prediction data to ensure time alignment
-            if 'pred_timestamps' in locals():
-                actual_timestamps = pred_timestamps
-            else:
-                # If no prediction timestamps, calculate from the last timestamp of historical data
-                if len(historical_df) > 0:
-                    last_timestamp = historical_df['timestamps'].iloc[-1]
-                    time_diff = df['timestamps'].iloc[1] - df['timestamps'].iloc[0] if len(df) > 1 else pd.Timedelta(hours=1)
-                    actual_timestamps = pd.date_range(
-                        start=last_timestamp + time_diff,
-                        periods=len(actual_df),
-                        freq=time_diff
-                    )
-                else:
-                    actual_timestamps = range(len(historical_df), len(historical_df) + len(actual_df))
-        else:
-            actual_timestamps = range(len(historical_df), len(historical_df) + len(actual_df))
+        actual_timestamps = actual_df['timestamps']
         
         fig.add_trace(go.Candlestick(
             x=actual_timestamps,
@@ -291,46 +310,85 @@ def create_prediction_chart(df, pred_df, lookback, pred_len, actual_df=None, his
             high=actual_df['high'],
             low=actual_df['low'],
             close=actual_df['close'],
-            name='Actual Data (120 data points)',
+            name=f'Actual Data ({len(actual_df)} data points)',
             increasing_line_color='#FF9800',
             decreasing_line_color='#F44336'
         ))
     
     # Update layout
     fig.update_layout(
-        title='Kronos Financial Prediction Results - 400 Historical Points + 120 Prediction Points vs 120 Actual Points',
         xaxis_title='Time',
         yaxis_title='Price',
         template='plotly_white',
         height=600,
-        showlegend=True
+        showlegend=True,
+        margin=dict(l=55, r=20, t=30, b=170),
+        legend=dict(orientation='h', x=0, y=-0.2, yanchor='top')
     )
     
-    # Ensure x-axis time continuity
-    if 'timestamps' in historical_df.columns:
-        # Get all timestamps and sort them
-        all_timestamps = []
-        if len(historical_df) > 0:
-            all_timestamps.extend(historical_df['timestamps'])
-        if 'pred_timestamps' in locals():
-            all_timestamps.extend(pred_timestamps)
-        if 'actual_timestamps' in locals():
-            all_timestamps.extend(actual_timestamps)
-        
-        if all_timestamps:
-            all_timestamps = sorted(all_timestamps)
-            fig.update_xaxes(
-                range=[all_timestamps[0], all_timestamps[-1]],
-                rangeslider_visible=False,
-                type='date'
-            )
+    all_timestamps = list(historical_timestamps) + list(pred_timestamps)
+    if all_timestamps:
+        fig.update_xaxes(
+            range=[min(all_timestamps), max(all_timestamps)],
+            rangeslider_visible=False,
+            type='date'
+        )
     
-    return json.dumps(fig, cls=plotly.utils.PlotlyJSONEncoder)
+    return json.dumps(
+        fig, cls=plotly.utils.PlotlyJSONEncoder, allow_nan=False
+    )
+
+def _available_accelerator():
+    """The device the page preselects: CUDA, then MPS, then CPU."""
+    try:
+        import torch
+    except ImportError:
+        return 'cpu'
+    if torch.cuda.is_available():
+        return 'cuda'
+    if torch.backends.mps.is_available():
+        return 'mps'
+    return 'cpu'
+
 
 @app.route('/')
 def index():
     """Home page"""
-    return render_template('index.html')
+    return render_template('index.html', default_device=_available_accelerator())
+
+@app.get('/research')
+def research():
+    """Read-only research comparison, independent from forecasting controls."""
+    return render_template('research.html')
+
+
+@app.get('/api/research/reports')
+def research_reports():
+    directory = app.config.get('KRONOS_RESEARCH_REPORT_DIR')
+    if not directory:
+        return jsonify(error='Research report directory is not configured.', code='not_configured'), 503
+    try:
+        reports = list_research_reports(directory)
+    except (OSError, ValueError, UnicodeError):
+        return jsonify(error='Research reports are unavailable or failed integrity validation.', code='store_unavailable'), 503
+    return jsonify(reports=research_report_view(reports))
+
+
+@app.get('/api/research/reports/<report_hash>')
+def research_report(report_hash):
+    directory = app.config.get('KRONOS_RESEARCH_REPORT_DIR')
+    if not directory:
+        return jsonify(error='Research report directory is not configured.', code='not_configured'), 503
+    try:
+        report = load_research_report(directory, report_hash)
+    except FileNotFoundError:
+        return jsonify(error='Research report not found.', code='not_found'), 404
+    except ValueError:
+        return jsonify(error='Invalid report ID or report integrity validation failed.', code='invalid_report'), 400
+    except (OSError, UnicodeError):
+        return jsonify(error='Research report is unavailable.', code='report_unavailable'), 503
+    return jsonify(report=research_report_view(report), integrity_verified=True, projection='paths_and_credentials_redacted')
+
 
 @app.route('/api/data-files')
 def get_data_files():
@@ -347,6 +405,24 @@ def load_data():
         
         if not file_path:
             return jsonify({'error': 'File path cannot be empty'}), 400
+
+        try:
+            curated = read_training_frame(file_path, app.config['KRONOS_DATA_DIR'])
+            if curated is not None:
+                manifest = curated[0]
+                info = {**manifest['summary'], **_curated_attributes(manifest), 'indexed': True}
+                return jsonify(success=True, data_info=info,
+                               message=f"Successfully loaded data, total {info['rows']} rows")
+            resolved = resolve_data_file_id(file_path, app.config['KRONOS_DATA_DIR'])
+            managed_id = managed_file_id(resolved, app.config['KRONOS_DATA_DIR'])
+            if managed_id:
+                info = managed_metadata(managed_id, Path(app.config['KRONOS_DATA_DIR']))
+                return jsonify({
+                    'success': True, 'data_info': info,
+                    'message': f"Successfully loaded data, total {info['rows']} rows",
+                })
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
         
         df, error = load_data_file(file_path)
         if error:
@@ -389,7 +465,12 @@ def load_data():
                 'max': float(df[['open', 'high', 'low', 'close']].max().max())
             },
             'prediction_columns': ['open', 'high', 'low', 'close'] + (['volume'] if 'volume' in df.columns else []),
-            'timeframe': detect_timeframe(df)
+            'timeframe': df.attrs.get('timeframe') or detect_timeframe(df),
+            **{key: df.attrs[key] for key in (
+                'instrument', 'source', 'dataset_sha256', 'source_sha256', 'volume_policy',
+                'timestamp_semantics', 'quality_issues', 'schema_version', 'training_schema_version', 'lookback', 'horizon',
+                'conditioning_timeframe', 'curated_identity', 'parent_identity',
+            ) if key in df.attrs},
         }
         
         return jsonify({
@@ -402,186 +483,122 @@ def load_data():
         return jsonify({'error': f'Failed to load data: {str(e)}'}), 500
 
 @app.route('/api/predict', methods=['POST'])
+@_model_operation()
 def predict():
-    """Perform prediction"""
+    """Perform prediction."""
+    from kronos_ops.forecast_checks import forecast_checks
+
     try:
         data = request.get_json()
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Prediction request must be a JSON object'}), 400
         file_path = data.get('file_path')
-        lookback = int(data.get('lookback', 400))
-        pred_len = int(data.get('pred_len', 120))
-        
-        # Get prediction quality parameters
-        temperature = float(data.get('temperature', 1.0))
-        top_p = float(data.get('top_p', 0.9))
-        sample_count = int(data.get('sample_count', 1))
-        
+        lookback = data.get('lookback', 400)
+        pred_len = data.get('pred_len', 120)
+        sample_count = data.get('sample_count', 1)
+        try:
+            validate_prediction_size(lookback, pred_len, sample_count)
+            temperature = float(data.get('temperature', 1.0))
+            top_p = float(data.get('top_p', 0.9))
+        except (TypeError, ValueError) as e:
+            return jsonify({'error': str(e)}), 400
+        start_date = data.get('start_date') or None
+
         if not file_path:
             return jsonify({'error': 'File path cannot be empty'}), 400
-        
-        # Load data
-        df, error = load_data_file(file_path)
-        if error:
-            return jsonify({'error': error}), 400
-        
-        if len(df) < lookback:
-            return jsonify({'error': f'Insufficient data length, need at least {lookback} rows'}), 400
-        
-        # Perform prediction
-        if MODEL_AVAILABLE and predictor is not None:
-            try:
-                # Use real Kronos model
-                # Only use necessary columns: OHLCV, excluding amount
-                required_cols = ['open', 'high', 'low', 'close']
-                if 'volume' in df.columns:
-                    required_cols.append('volume')
-                
-                # Process time period selection
-                start_date = data.get('start_date')
-                
-                if start_date:
-                    # Custom time period - fix logic: use data within selected window
-                    start_dt = pd.to_datetime(start_date)
-                    
-                    # Find data after start time
-                    mask = df['timestamps'] >= start_dt
-                    time_range_df = df[mask]
-                    
-                    # Ensure sufficient data: lookback + pred_len
-                    if len(time_range_df) < lookback + pred_len:
-                        return jsonify({'error': f'Insufficient data from start time {start_dt.strftime("%Y-%m-%d %H:%M")}, need at least {lookback + pred_len} data points, currently only {len(time_range_df)} available'}), 400
-                    
-                    # Use first lookback data points within selected window for prediction
-                    x_df = time_range_df.iloc[:lookback][required_cols]
-                    x_timestamp = time_range_df.iloc[:lookback]['timestamps']
-                    
-                    # Use last pred_len data points within selected window as actual values
-                    y_timestamp = time_range_df.iloc[lookback:lookback+pred_len]['timestamps']
-                    
-                    # Calculate actual time period length
-                    start_timestamp = time_range_df['timestamps'].iloc[0]
-                    end_timestamp = time_range_df['timestamps'].iloc[lookback+pred_len-1]
-                    time_span = end_timestamp - start_timestamp
-                    
-                    prediction_type = f"Kronos model prediction (within selected window: first {lookback} data points for prediction, last {pred_len} data points for comparison, time span: {time_span})"
-                else:
-                    # Use latest data
-                    x_df = df.iloc[:lookback][required_cols]
-                    x_timestamp = df.iloc[:lookback]['timestamps']
-                    y_timestamp = df.iloc[lookback:lookback+pred_len]['timestamps']
-                    prediction_type = "Kronos model prediction (latest data)"
-                
-                # Ensure timestamps are Series format, not DatetimeIndex, to avoid .dt attribute error in Kronos model
-                if isinstance(x_timestamp, pd.DatetimeIndex):
-                    x_timestamp = pd.Series(x_timestamp, name='timestamps')
-                if isinstance(y_timestamp, pd.DatetimeIndex):
-                    y_timestamp = pd.Series(y_timestamp, name='timestamps')
-                
-                pred_df = predictor.predict(
-                    df=x_df,
-                    x_timestamp=x_timestamp,
-                    y_timestamp=y_timestamp,
-                    pred_len=pred_len,
-                    T=temperature,
-                    top_p=top_p,
-                    sample_count=sample_count
-                )
-                
-            except Exception as e:
-                return jsonify({'error': f'Kronos model prediction failed: {str(e)}'}), 500
-        else:
+        if not MODEL_AVAILABLE or predictor is None:
             return jsonify({'error': 'Kronos model not loaded, please load model first'}), 400
-        
-        # Prepare actual data for comparison (if exists)
-        actual_data = []
-        actual_df = None
-        
-        if start_date:  # Custom time period
-            # Fix logic: use data within selected window
-            # Prediction uses first 400 data points within selected window
-            # Actual data should be last 120 data points within selected window
-            start_dt = pd.to_datetime(start_date)
-            
-            # Find data starting from start_date
-            mask = df['timestamps'] >= start_dt
-            time_range_df = df[mask]
-            
-            if len(time_range_df) >= lookback + pred_len:
-                # Get last 120 data points within selected window as actual values
-                actual_df = time_range_df.iloc[lookback:lookback+pred_len]
-                
-                for i, (_, row) in enumerate(actual_df.iterrows()):
-                    actual_data.append({
-                        'timestamp': row['timestamps'].isoformat(),
-                        'open': float(row['open']),
-                        'high': float(row['high']),
-                        'low': float(row['low']),
-                        'close': float(row['close']),
-                        'volume': float(row['volume']) if 'volume' in row else 0,
-                        'amount': float(row['amount']) if 'amount' in row else 0
-                    })
-        else:  # Latest data
-            # Prediction uses first 400 data points
-            # Actual data should be 120 data points after first 400 data points
-            if len(df) >= lookback + pred_len:
-                actual_df = df.iloc[lookback:lookback+pred_len]
-                for i, (_, row) in enumerate(actual_df.iterrows()):
-                    actual_data.append({
-                        'timestamp': row['timestamps'].isoformat(),
-                        'open': float(row['open']),
-                        'high': float(row['high']),
-                        'low': float(row['low']),
-                        'close': float(row['close']),
-                        'volume': float(row['volume']) if 'volume' in row else 0,
-                        'amount': float(row['amount']) if 'amount' in row else 0
-                    })
-        
-        # Create chart - pass historical data start position
-        if start_date:
-            # Custom time period: find starting position of historical data in original df
-            start_dt = pd.to_datetime(start_date)
-            mask = df['timestamps'] >= start_dt
-            historical_start_idx = df[mask].index[0] if len(df[mask]) > 0 else 0
-        else:
-            # Latest data: start from beginning
-            historical_start_idx = 0
-        
-        chart_json = create_prediction_chart(df, pred_df, lookback, pred_len, actual_df, historical_start_idx)
-        
-        # Prepare prediction result data - fix timestamp calculation logic
-        if 'timestamps' in df.columns:
-            if start_date:
-                # Custom time period: use selected window data to calculate timestamps
-                start_dt = pd.to_datetime(start_date)
-                mask = df['timestamps'] >= start_dt
-                time_range_df = df[mask]
-                
-                if len(time_range_df) >= lookback:
-                    # Calculate prediction timestamps starting from last time point of selected window
-                    last_timestamp = time_range_df['timestamps'].iloc[lookback-1]
-                    time_diff = df['timestamps'].iloc[1] - df['timestamps'].iloc[0]
-                    future_timestamps = pd.date_range(
-                        start=last_timestamp + time_diff,
-                        periods=pred_len,
-                        freq=time_diff
-                    )
-                else:
-                    future_timestamps = []
+        if 'model_key' in data and data['model_key'] != _loaded_model_key:
+            return jsonify(error="Selected model does not match the loaded model. Load the selected model before predicting.",
+                           **_model_binding()), 409
+
+        try:
+            curated = read_training_frame(file_path, app.config['KRONOS_DATA_DIR'], window={
+                'lookback': data.get('lookback'), 'pred_len': data.get('pred_len'),
+                'sample_count': sample_count, 'start_date': start_date,
+            })
+            if curated is not None:
+                manifest, payload, offset, (lookback, pred_len) = curated
+                df = pd.read_csv(BytesIO(payload))
+                if list(df.columns) != manifest['summary']['columns']:
+                    raise ValueError("Curated CSV header does not match its committed summary")
+                df['timestamps'] = pd.to_datetime(df['timestamps'], utc=True)
+                if not np.isfinite(df[['open', 'high', 'low', 'close']].to_numpy(dtype=float)).all():
+                    raise ValueError("Curated window contains invalid prices")
+                df.attrs.update(_curated_attributes(manifest))
+                file_path = manifest['file_id']
+                prediction_window = select_prediction_window(df, lookback, pred_len, start_date)
+                prediction_window.historical_start_idx += offset
             else:
-                # Latest data: calculate from last time point of entire data file
-                last_timestamp = df['timestamps'].iloc[-1]
-                time_diff = df['timestamps'].iloc[1] - df['timestamps'].iloc[0]
-                future_timestamps = pd.date_range(
-                    start=last_timestamp + time_diff,
-                    periods=pred_len,
-                    freq=time_diff
-                )
-        else:
-            future_timestamps = range(len(df), len(df) + pred_len)
+                resolved = resolve_data_file_id(file_path, app.config['KRONOS_DATA_DIR'])
+                managed_id = managed_file_id(resolved, app.config['KRONOS_DATA_DIR'])
+                if managed_id:
+                    df, prediction_window = managed_prediction_window(
+                        managed_id, Path(app.config['KRONOS_DATA_DIR']), lookback, pred_len, start_date,
+                    )
+                    file_path = managed_id
+                else:
+                    df, error = load_data_file(file_path)
+                    if error:
+                        return jsonify({'error': error}), 400
+                    prediction_window = select_prediction_window(
+                        df=df, lookback=lookback, pred_len=pred_len, start_date=start_date,
+                    )
+            if curated is None and not start_date and managed_id:
+                prediction_window.y_timestamp = future_timestamps(df['timestamps'], pred_len, 'M1')
+            supported = tuple(getattr(model, 'timeframes', ()))
+            verified_timeframe = df.attrs.get('conditioning_timeframe')
+            requested_timeframe = data.get('timeframe')
+            if requested_timeframe is not None and requested_timeframe != verified_timeframe:
+                raise ValueError("Requested timeframe does not match verified curated provenance")
+            if requested_timeframe is not None and not supported:
+                raise ValueError("Loaded model does not support timeframe conditioning")
+            if supported and (verified_timeframe is None or verified_timeframe not in supported):
+                raise ValueError("This model requires a supported timeframe from verified curated provenance")
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
+
+        try:
+            # The predictor attends to its last max_context bars only; older rows are not passed and
+            # the prediction type says so.
+            requested_rows = len(prediction_window.x_df)
+            consumed_rows = min(requested_rows, int(predictor.max_context))
+            if consumed_rows < requested_rows:
+                prediction_window.prediction_type += (
+                    f"; the model's context holds {consumed_rows} of the {requested_rows} context bars "
+                    "requested, older bars were not passed to it")
+            forecast = predictor.forecast(
+                df=prediction_window.x_df.iloc[-consumed_rows:],
+                x_timestamp=prediction_window.x_timestamp.iloc[-consumed_rows:],
+                y_timestamp=prediction_window.y_timestamp,
+                pred_len=pred_len,
+                T=temperature,
+                top_p=top_p,
+                sample_count=sample_count,
+                provenance={
+                    'source_file_id': file_path, 'calendar': 'unknown',
+                    'instrument': df.attrs.get('instrument', 'unknown'),
+                    **{key: df.attrs[key] for key in (
+                        'source', 'dataset_sha256', 'source_sha256', 'volume_policy', 'timestamp_semantics',
+                        'conditioning_timeframe', 'curated_identity', 'parent_identity',
+                    ) if key in df.attrs},
+                    **({"training_checkpoint": _loaded_model_identity} if _loaded_model_identity else {}),
+                },
+                **({'timeframe': verified_timeframe} if supported else {}),
+            )
+            pred_df = forecast.mean_frame(kind="repaired")
+            if list(pred_df.index) != list(prediction_window.y_timestamp):
+                raise ValueError("forecast target timestamps do not match the requested cohort")
+        except Exception as e:
+            return jsonify({'error': f'Kronos model prediction failed: {str(e)}'}), 500
+
+        chart_json = create_prediction_chart(pred_df, prediction_window)
         
+        forecast_timestamps = prediction_window.y_timestamp.reset_index(drop=True)
         prediction_results = []
         for i, (_, row) in enumerate(pred_df.iterrows()):
             prediction_results.append({
-                'timestamp': future_timestamps[i].isoformat() if i < len(future_timestamps) else f"T{i}",
+                'timestamp': forecast_timestamps.iloc[i].isoformat() if i < len(forecast_timestamps) else f"T{i}",
                 'open': float(row['open']),
                 'high': float(row['high']),
                 'low': float(row['low']),
@@ -590,111 +607,213 @@ def predict():
                 'amount': float(row['amount']) if 'amount' in row else 0
             })
         
-        # Save prediction results to file
-        try:
-            save_prediction_results(
-                file_path=file_path,
-                prediction_type=prediction_type,
-                prediction_results=prediction_results,
-                actual_data=actual_data,
-                input_data=x_df,
-                prediction_params={
-                    'lookback': lookback,
-                    'pred_len': pred_len,
-                    'temperature': temperature,
-                    'top_p': top_p,
-                    'sample_count': sample_count,
-                    'start_date': start_date if start_date else 'latest'
-                }
-            )
-        except Exception as e:
-            print(f"Failed to save prediction results: {e}")
+        provenance = {
+            'source_file_id': file_path,
+            'data_sha256': forecast.metadata.get('series', [{}])[0].get('data_sha256', 'unknown'),
+            'origin': prediction_window.x_timestamp.iloc[-1].isoformat(),
+            'calendar': 'unknown',
+            'instrument': df.attrs.get('instrument', 'unknown'),
+            **{key: df.attrs[key] for key in (
+                'source', 'dataset_sha256', 'source_sha256', 'volume_policy', 'timestamp_semantics',
+                'conditioning_timeframe', 'curated_identity', 'parent_identity',
+            ) if key in df.attrs},
+            **({"training_checkpoint": _loaded_model_identity} if _loaded_model_identity else {}),
+            'timestamp_policy': ('observed targets or calendar-month boundaries; not an exchange calendar'
+                                 if df.attrs.get('conditioning_timeframe') == 'MN1'
+                                 else 'observed targets or inferred cadence; not an exchange calendar'),
+            'prediction_type': prediction_window.prediction_type,
+            'quality_issues': df.attrs.get('quality_issues', []),
+            'forecast_checks': forecast_checks(
+                forecast, context_closes=[prediction_window.x_df['close'].iloc[-consumed_rows:]]),
+        }
+        receipt = build_forecast_receipt(
+            forecast, provenance=provenance, actual_data=prediction_window.actual_data,
+        )
+        receipt_id = None
+        if os.getenv('KRONOS_SAVE_PREDICTIONS', 'false').lower() in {'1', 'true', 'yes'}:
+            try:
+                receipt_id = save_prediction_results(receipt)
+            except Exception as e:
+                return jsonify({'error': f'Failed to save prediction results: {e}'}), 500
         
         return jsonify({
+            **receipt_view(receipt, lifecycle='live', persisted=receipt_id is not None),
             'success': True,
-            'prediction_type': prediction_type,
+            'prediction_type': prediction_window.prediction_type,
             'chart': chart_json,
             'prediction_results': prediction_results,
-            'actual_data': actual_data,
-            'has_comparison': len(actual_data) > 0,
-            'message': f'Prediction completed, generated {pred_len} prediction points' + (f', including {len(actual_data)} actual data points for comparison' if len(actual_data) > 0 else '')
+            'has_comparison': len(prediction_window.actual_data) > 0,
+            'message': f'Prediction completed, generated {pred_len} prediction points' + (f', including {len(prediction_window.actual_data)} actual data points for comparison' if len(prediction_window.actual_data) > 0 else '')
         })
         
     except Exception as e:
         return jsonify({'error': f'Prediction failed: {str(e)}'}), 500
 
+@app.get('/api/forecast-receipts')
+def list_forecast_receipts():
+    try:
+        return jsonify(receipt_store().list())
+    except (OSError, ValueError) as exc:
+        return jsonify({'state': 'invalid', 'items': [], 'quality_issues': [str(exc)]}), 422
+
+
+@app.get('/api/forecast-receipts/compare')
+def compare_forecast_receipts():
+    try:
+        store = receipt_store()
+        result = compare_receipts(store.load(request.args.get('left')), store.load(request.args.get('right')))
+        return jsonify(result), 200 if result['compatible'] else 409
+    except FileNotFoundError as exc:
+        return jsonify({'state': 'missing', 'error': str(exc)}), 404
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        return jsonify({'state': 'invalid', 'error': str(exc)}), 422
+
+
+@app.get('/api/forecast-receipts/<receipt_id>')
+def get_forecast_receipt(receipt_id):
+    try:
+        result = receipt_store().detail(receipt_id)
+        return jsonify(result), {'missing': 404, 'invalid': 422}.get(result['state'], 200)
+    except (OSError, ValueError) as exc:
+        return jsonify({'state': 'invalid', 'quality_issues': [str(exc)]}), 422
+
+
 @app.route('/api/load-model', methods=['POST'])
+@_model_operation(requested_device=True)
 def load_model():
     """Load Kronos model"""
-    global tokenizer, model, predictor
+    global tokenizer, model, predictor, _loaded_model_identity, _loaded_model_key, _model_load_sequence
+    from kronos_ops.checkpoint_pairing import require_pair
     
     try:
         if not MODEL_AVAILABLE:
             return jsonify({'error': 'Kronos model library not available'}), 400
         
         data = request.get_json()
+        if not isinstance(data, dict):
+            return jsonify(error="Model request must be a JSON object"), 400
         model_key = data.get('model_key', 'kronos-small')
         device = data.get('device', 'cpu')
-        
-        if model_key not in AVAILABLE_MODELS:
-            return jsonify({'error': f'Unsupported model: {model_key}'}), 400
-        
-        model_config = AVAILABLE_MODELS[model_key]
-        
-        # Load tokenizer and model
-        tokenizer = KronosTokenizer.from_pretrained(model_config['tokenizer_id'])
-        model = Kronos.from_pretrained(model_config['model_id'])
-        
-        # Create predictor
-        predictor = KronosPredictor(model, tokenizer, device=device, max_context=model_config['context_length'])
+        if not isinstance(model_key, str):
+            return jsonify(error="Model key must be a registered model identifier"), 400
+        model_config = _available_model_catalog().get(model_key)
+        if model_config is None:
+            return jsonify(error="Model is not registered or its completed checkpoint is unavailable"), 400
+        local_model = None
+        if "training_job_id" in model_config:
+            local_model = training_manager().resolve_model(model_config["training_job_id"])
+            from kronos_ops.research_training import _load_models
+            try:
+                new_tokenizer, new_model = _load_models(
+                    {key: local_model[key] for key in ("tokenizer", "predictor")},
+                    local_model["checkpoint_identity"],
+                )
+                if tuple(getattr(new_model, "timeframes", ())) != tuple(local_model.get("timeframes", ())):
+                    raise ValueError("Loaded checkpoint timeframe configuration differs from registered data")
+            except (OSError, ValueError) as exc:
+                raise TrainingJobError("integrity", "Registered checkpoint changed or could not be verified") from exc
+        else:
+            tokenizer_id, model_id = model_config["tokenizer_id"], model_config["model_id"]
+            # strict: a checkpoint that does not fit the class fails instead of loading with random weights.
+            new_tokenizer = KronosTokenizer.from_pretrained(
+                tokenizer_id, revision=PINNED_HUB_REVISIONS.get(tokenizer_id), strict=True)
+            new_model = Kronos.from_pretrained(model_id, revision=PINNED_HUB_REVISIONS.get(model_id), strict=True)
+        sources = ((local_model["predictor"], local_model["tokenizer"]) if local_model
+                   else (model_config["model_id"], model_config["tokenizer_id"]))
+        require_pair(new_model, new_tokenizer, model_source=sources[0], tokenizer_source=sources[1])
+        new_predictor = KronosPredictor(
+            new_model, new_tokenizer, device=device, max_context=model_config["context_length"],
+        )
+        tokenizer, model, predictor = new_tokenizer, new_model, new_predictor
+        _loaded_model_identity = local_model["checkpoint_identity"] if local_model else None
+        _loaded_model_key = model_key
+        _model_load_sequence += 1
         
         return jsonify({
             'success': True,
+            **_model_binding(),
             'message': f'Model loaded successfully: {model_config["name"]} ({model_config["params"]}) on {device}',
             'model_info': {
                 'name': model_config['name'],
                 'params': model_config['params'],
                 'context_length': model_config['context_length'],
-                'description': model_config['description']
+                'description': model_config['description'],
+                **{key: local_model[key] for key in ('timeframes', 'file_ids', 'file_id') if local_model and key in local_model},
             }
         })
         
-    except Exception as e:
-        return jsonify({'error': f'Model loading failed: {str(e)}'}), 500
+    except TrainingJobError as exc:
+        return _training_error(exc)
+    except Exception:
+        return jsonify(error="Model loading failed. Check the private server configuration."), 500
+
+def _available_model_catalog():
+    catalog = dict(AVAILABLE_MODELS)
+    for job_id, entry in training_manager().completed_models().items():
+        gate = entry.get("price_gate", "not_applied")
+        description = "Historical fine-tune; price gate not applied. Manual selection only."
+        if gate == "accepted":
+            persistence = entry.get("persistence_ratio_macro")
+            description = (
+                f"Validation-accepted fine-tune: macro MAE ratio {entry['pretrained_ratio_macro']:.3f} vs pretrained, "
+                + (f"{persistence:.3f} vs last-close." if isinstance(persistence, (int, float)) else "last-close ratio not reported.")
+                + " Manual selection only."
+            )
+        catalog["trained-" + job_id] = {
+            "name": entry["label"],
+            "params": "fine-tuned",
+            "context_length": 512,
+            "description": description,
+            "approved": entry.get("approved", False),
+            "price_gate": gate,
+            "training_job_id": job_id,
+            "file_id": entry["file_id"],
+            **{key: entry[key] for key in ('timeframes', 'file_ids', 'gate_policy',
+               'pretrained_ratio_macro', 'persistence_ratio_macro', 'beats_persistence') if key in entry},
+        }
+    return catalog
+
 
 @app.route('/api/available-models')
 def get_available_models():
     """Get available model list"""
     return jsonify({
-        'models': AVAILABLE_MODELS,
+        'models': _available_model_catalog(),
         'model_available': MODEL_AVAILABLE
     })
 
 @app.route('/api/model-status')
 def get_model_status():
     """Get model status"""
-    if MODEL_AVAILABLE:
-        if predictor is not None:
-            return jsonify({
-                'available': True,
-                'loaded': True,
-                'message': 'Kronos model loaded and available',
-                'current_model': {
-                    'name': predictor.model.__class__.__name__,
-                    'device': str(next(predictor.model.parameters()).device)
-                }
-            })
-        else:
+    with _model_lock:
+        if MODEL_AVAILABLE:
+            if predictor is not None:
+                return jsonify({
+                    'available': True,
+                    'loaded': True,
+                    **_model_binding(),
+                    'message': 'Kronos model loaded and available',
+                    'current_model': {
+                        'name': predictor.model.__class__.__name__,
+                        'device': str(predictor.device),
+                    },
+                })
+            active = training_manager().active_job()
             return jsonify({
                 'available': True,
                 'loaded': False,
-                'message': 'Kronos model available but not loaded'
+                **_model_binding(),
+                'training_active': active is not None,
+                'message': (
+                    'CUDA is reserved for training. Reload a forecast model after training finishes.'
+                    if active else 'Kronos model available but not loaded'
+                ),
             })
-    else:
         return jsonify({
             'available': False,
             'loaded': False,
-            'message': 'Kronos model library not available, please install related dependencies'
+            **_model_binding(),
+            'message': 'Kronos model library not available, please install related dependencies',
         })
 
 if __name__ == '__main__':
@@ -703,6 +822,11 @@ if __name__ == '__main__':
     if MODEL_AVAILABLE:
         print("Tip: You can load Kronos model through /api/load-model endpoint")
     else:
-        print("Tip: Will use simulated data for demonstration")
+        print("Tip: Forecasting requires an available model; no simulated results are served")
     
-    app.run(debug=True, host='0.0.0.0', port=7070)
+    host = os.getenv('KRONOS_WEBUI_HOST', '127.0.0.1')
+    port = int(os.getenv('KRONOS_WEBUI_PORT', '7070'))
+    debug = os.getenv('KRONOS_WEBUI_DEBUG', 'false').lower() in {'1', 'true', 'yes'}
+    print(f"Access URL: http://{host}:{port}")
+    print("Set KRONOS_WEBUI_HOST=0.0.0.0 only for trusted networks; debug is disabled by default.")
+    app.run(debug=debug, host=host, port=port)

@@ -17,8 +17,17 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 
 sys.path.append("../")
 from model import KronosTokenizer
-from finetune_base_model import CustomKlineDataset
-from config_loader import CustomFinetuneConfig
+from finetune.utils.training_utils import (
+    ValidationSampler, validation_mean, masked_reconstruction_loss, accumulating_microbatches, get_model_size,
+)
+from finetune.utils.exact_resume import ExactResume, add_recovery_arguments, apply_recovery_arguments
+try:
+    from finetune_base_model import CustomKlineDataset
+    from config_loader import CustomFinetuneConfig, training_device
+except ImportError:
+    from .finetune_base_model import CustomKlineDataset
+    from .config_loader import CustomFinetuneConfig, training_device
+from finetune_csv.multitimeframe import EPOCH_SEED_STRIDE
 
 
 def set_seed(seed: int, rank: int = 0):
@@ -30,16 +39,6 @@ def set_seed(seed: int, rank: int = 0):
         torch.cuda.manual_seed_all(actual_seed)
         torch.backends.cudnn.deterministic = True
         torch.backends.cudnn.benchmark = False
-
-
-def get_model_size(model: torch.nn.Module) -> str:
-    total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    if total_params >= 1e9:
-        return f"{total_params / 1e9:.1f}B"
-    elif total_params >= 1e6:
-        return f"{total_params / 1e6:.1f}M"
-    else:
-        return f"{total_params / 1e3:.1f}K"
 
 
 def format_time(seconds: float) -> str:
@@ -103,7 +102,12 @@ def create_dataloaders(config):
         seed=config.seed,
         train_ratio=config.train_ratio,
         val_ratio=config.val_ratio,
-        test_ratio=config.test_ratio
+        test_ratio=config.test_ratio,
+        split_mode=getattr(config, 'split_mode', 'ratio'),
+        train_end_time=getattr(config, 'train_end_time', None),
+        val_end_time=getattr(config, 'val_end_time', None),
+        test_end_time=getattr(config, 'test_end_time', None),
+        data_contract=getattr(config, 'data_contract', None),
     )
     
     val_dataset = CustomKlineDataset(
@@ -115,12 +119,19 @@ def create_dataloaders(config):
         seed=config.seed + 1,
         train_ratio=config.train_ratio,
         val_ratio=config.val_ratio,
-        test_ratio=config.test_ratio
+        test_ratio=config.test_ratio,
+        split_mode=getattr(config, 'split_mode', 'ratio'),
+        train_end_time=getattr(config, 'train_end_time', None),
+        val_end_time=getattr(config, 'val_end_time', None),
+        test_end_time=getattr(config, 'test_end_time', None),
+        data_contract=getattr(config, 'data_contract', None),
+        boundary_context=getattr(config, 'boundary_context', True),
     )
     
     use_ddp = dist.is_available() and dist.is_initialized()
-    train_sampler = DistributedSampler(train_dataset, num_replicas=dist.get_world_size(), rank=dist.get_rank(), shuffle=True) if use_ddp else None
-    val_sampler = DistributedSampler(val_dataset, num_replicas=dist.get_world_size(), rank=dist.get_rank(), shuffle=False, drop_last=False) if use_ddp else None
+    train_sampler = DistributedSampler(train_dataset, num_replicas=dist.get_world_size() if use_ddp else 1,
+                                       rank=dist.get_rank() if use_ddp else 0, shuffle=True, seed=config.seed, drop_last=True)
+    val_sampler = ValidationSampler(val_dataset, num_replicas=dist.get_world_size(), rank=dist.get_rank()) if use_ddp else None
 
     train_loader = DataLoader(
         train_dataset,
@@ -129,7 +140,9 @@ def create_dataloaders(config):
         num_workers=config.num_workers,
         pin_memory=True,
         drop_last=True,
-        sampler=train_sampler
+        sampler=train_sampler,
+        generator=torch.Generator().manual_seed(config.seed),
+        persistent_workers=getattr(config, 'persistent_workers', False) and config.num_workers > 0,
     )
     
     val_loader = DataLoader(
@@ -139,8 +152,12 @@ def create_dataloaders(config):
         num_workers=config.num_workers,
         pin_memory=True,
         drop_last=False,
-        sampler=val_sampler
+        sampler=val_sampler,
+        generator=torch.Generator().manual_seed(config.seed + 1),
+        persistent_workers=getattr(config, 'persistent_workers', False) and config.num_workers > 0,
     )
+    if len(train_loader) == 0:
+        raise ValueError("Training split has no complete batch on this rank; supply more bars or explicitly reduce batch_size/window lengths")
     
     if not dist.is_available() or not dist.is_initialized() or dist.get_rank() == 0:
         print(f"Training set size: {len(train_dataset)}, Validation set size: {len(val_dataset)}")
@@ -155,10 +172,12 @@ def train_tokenizer(model, device, config, save_dir, logger):
     world_size = dist.get_world_size() if use_ddp else 1
     
     train_loader, val_loader, train_dataset, val_dataset, train_sampler, val_sampler = create_dataloaders(config)
+    observed_features = train_dataset.observed_feature_indices
     
     optimizer = torch.optim.AdamW(
         model.parameters(),
         lr=config.tokenizer_learning_rate,
+        betas=(config.adam_beta1, config.adam_beta2),
         weight_decay=config.adam_weight_decay
     )
     
@@ -175,40 +194,44 @@ def train_tokenizer(model, device, config, save_dir, logger):
         local_rank = int(os.environ.get("LOCAL_RANK", "0"))
         model = DDP(model, device_ids=[local_rank], output_device=local_rank, find_unused_parameters=False)
 
-    best_val_loss = float("inf")
-    batch_idx_global = 0
+    recovery = ExactResume(model, optimizer, scheduler, config, (train_dataset, val_dataset),
+                           save_dir, steps_per_epoch=len(train_loader), rank=rank, world_size=world_size,
+                           best_dir=os.path.join(save_dir, 'best_model'), training_stage='tokenizer')
+    best_val_loss = recovery.best
+    batch_idx_global = recovery.step
     
     accumulation_steps = getattr(config, 'accumulation_steps', 1)
-    
-    for epoch in range(config.tokenizer_epochs):
+    training_start_time = time.time()  # of this process: a resumed run counts from its own start
+
+    for epoch in range(recovery.epoch, config.tokenizer_epochs):
         epoch_start_time = time.time()
         model.train()
         
-        train_dataset.set_epoch_seed(epoch * 10000)
+        train_dataset.set_epoch_seed(epoch * EPOCH_SEED_STRIDE)
         val_dataset.set_epoch_seed(0)
         if train_sampler is not None:
             train_sampler.set_epoch(epoch)
         
-        for batch_idx, (ori_batch_x, _) in enumerate(train_loader):
+        for batch_idx, (ori_batch_x, _, _) in recovery.batches(train_loader, epoch):
             ori_batch_x = ori_batch_x.to(device, non_blocking=True)
             
             current_batch_total_loss = 0.0
-            for j in range(accumulation_steps):
-                start_idx = j * (ori_batch_x.shape[0] // accumulation_steps)
-                end_idx = (j + 1) * (ori_batch_x.shape[0] // accumulation_steps)
-                batch_x = ori_batch_x[start_idx:end_idx]
-                
-                zs, bsq_loss, _, _ = (model.module if use_ddp else model)(batch_x)
-                z_pre, z = zs
-                
-                recon_loss_pre = F.mse_loss(z_pre, batch_x)
-                recon_loss_all = F.mse_loss(z, batch_x)
-                recon_loss = recon_loss_pre + recon_loss_all
-                loss = (recon_loss + bsq_loss) / 2
-                
-                loss_scaled = loss / accumulation_steps
-                current_batch_total_loss += loss.item()
-                loss_scaled.backward()
+            # Under DDP, gradients are all-reduced on the last micro-batch only.
+            for batch_slice, sync_context in accumulating_microbatches(model, ori_batch_x.shape[0], accumulation_steps):
+                batch_x = ori_batch_x[batch_slice]
+
+                with sync_context:
+                    zs, bsq_loss, _, _ = model(batch_x)
+                    z_pre, z = zs
+
+                    recon_loss_pre = F.mse_loss(z_pre[..., observed_features], batch_x[..., observed_features])
+                    recon_loss_all = F.mse_loss(z[..., observed_features], batch_x[..., observed_features])
+                    recon_loss = recon_loss_pre + recon_loss_all
+                    loss = (recon_loss + bsq_loss) / 2
+
+                    weight = batch_x.shape[0] / ori_batch_x.shape[0]
+                    current_batch_total_loss += loss.item() * weight
+                    (loss * weight).backward()
             
             torch.nn.utils.clip_grad_norm_((model.module if use_ddp else model).parameters(), max_norm=2.0)
             optimizer.step()
@@ -216,7 +239,7 @@ def train_tokenizer(model, device, config, save_dir, logger):
             optimizer.zero_grad()
             
             if (batch_idx_global + 1) % config.log_interval == 0:
-                avg_loss = current_batch_total_loss / accumulation_steps
+                avg_loss = current_batch_total_loss
                 lr = optimizer.param_groups[0]["lr"]
                 log_msg = (f"[Epoch {epoch+1}/{config.tokenizer_epochs}, Step {batch_idx+1}/{len(train_loader)}] "
                           f"LR: {lr:.6f}, Loss: {avg_loss:.4f}")
@@ -232,35 +255,40 @@ def train_tokenizer(model, device, config, save_dir, logger):
                     print(detail_msg)
             
             batch_idx_global += 1
+            if recovery.boundary(epoch, batch_idx + 1, batch_idx_global, best_val_loss):
+                return best_val_loss
         
         model.eval()
         tot_val_loss_sum_rank = 0.0
         val_sample_count_rank = 0
         
         with torch.no_grad():
-            for ori_batch_x, _ in val_loader:
+            for ori_batch_x, _, loss_exclude in val_loader:
                 ori_batch_x = ori_batch_x.to(device, non_blocking=True)
-                zs, _, _, _ = (model.module if use_ddp else model)(ori_batch_x)
+                loss_exclude = loss_exclude.to(device, non_blocking=True)
+                zs, _, _, _ = model(ori_batch_x)
                 _, z = zs
-                val_loss_item = F.mse_loss(z, ori_batch_x)
-                
-                tot_val_loss_sum_rank += val_loss_item.item() * ori_batch_x.size(0)
-                val_sample_count_rank += ori_batch_x.size(0)
+                val_loss_item = masked_reconstruction_loss(
+                    z[..., observed_features], ori_batch_x[..., observed_features], loss_exclude
+                )
+                owned_targets = (~loss_exclude).sum().item()
+                tot_val_loss_sum_rank += val_loss_item.item() * owned_targets
+                val_sample_count_rank += owned_targets
         
         if use_ddp:
             tensor_sum = torch.tensor([tot_val_loss_sum_rank, val_sample_count_rank], dtype=torch.float64, device=device)
             dist.all_reduce(tensor_sum, op=dist.ReduceOp.SUM)
             tot_val_loss_all = tensor_sum[0].item()
             val_count_all = int(tensor_sum[1].item())
-            avg_val_loss = (tot_val_loss_all / val_count_all) if val_count_all > 0 else 0.0
+            avg_val_loss = validation_mean(tot_val_loss_all, val_count_all)
         else:
-            avg_val_loss = tot_val_loss_sum_rank / val_sample_count_rank if val_sample_count_rank > 0 else 0
+            avg_val_loss = validation_mean(tot_val_loss_sum_rank, val_sample_count_rank)
         
         epoch_time = time.time() - epoch_start_time
         epoch_summary = (f"\n--- Epoch {epoch+1}/{config.tokenizer_epochs} Summary ---\n"
                        f"Validation Loss: {avg_val_loss:.4f}\n"
                        f"Epoch Time: {format_time(epoch_time)}\n"
-                       f"Total Training Time: {format_time(time.time() - epoch_start_time)}\n")
+                       f"Total Training Time: {format_time(time.time() - training_start_time)}\n")
         logger.info(epoch_summary)
         if rank == 0:
             print(epoch_summary)
@@ -274,6 +302,7 @@ def train_tokenizer(model, device, config, save_dir, logger):
                 save_msg = f"Best model saved to: {model_save_path} (validation loss: {best_val_loss:.4f})"
                 logger.info(save_msg)
                 print(save_msg)
+        recovery.boundary(epoch + 1, 0, batch_idx_global, best_val_loss, epoch_end=True)
     
     return best_val_loss
 
@@ -282,16 +311,18 @@ def main():
     import argparse
     
     parser = argparse.ArgumentParser(description='Kronos Tokenizer Fine-tuning Training')
-    parser.add_argument('--config', type=str, default='config.yaml', 
-                       help='Configuration file path (default: config.yaml)')
+    parser.add_argument('--config', type=str, default=None,
+                       help='Configuration file path (default: finetune_csv/configs/config_xauusd.yaml)')
+    add_recovery_arguments(parser)
     args = parser.parse_args()
     
-    config = CustomFinetuneConfig(args.config)
-
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    config = apply_recovery_arguments(CustomFinetuneConfig(args.config), args)
+    if 'WORLD_SIZE' in os.environ and not dist.is_initialized():
+        from finetune.utils.training_utils import setup_ddp
+        setup_ddp()
+    device = training_device(config, int(os.environ['LOCAL_RANK']) if dist.is_initialized() else None)
     print(f"Using device: {device}")
     
-    config = CustomFinetuneConfig(args.config)
     
     os.makedirs(config.tokenizer_save_path, exist_ok=True)
     
@@ -300,14 +331,13 @@ def main():
     
     set_seed(config.seed)
     
-    # 加载预训练tokenizer
+    # Load the pretrained tokenizer when configured.
     if getattr(config, 'pre_trained_tokenizer', True):
         logger.info("Loading pretrained tokenizer...")
         print("Loading pretrained tokenizer...")
-        tokenizer = KronosTokenizer.from_pretrained(config.pretrained_tokenizer_path)
+        tokenizer = KronosTokenizer.from_pretrained(config.pretrained_tokenizer_path, strict=True)
     else:
         print("pre_trained_tokenizer=False, randomly initializing Tokenizer architecture")
-        import json, os
         cfg_path = os.path.join(config.pretrained_tokenizer_path, 'config.json')
         with open(cfg_path, 'r') as f:
             arch = json.load(f)
@@ -343,15 +373,17 @@ def main():
     logger.info(f"Learning rate: {config.tokenizer_learning_rate}")
     logger.info(f"Training epochs: {config.tokenizer_epochs}")
     logger.info(f"Device: {device}")
-    logger.info(f"Distributed training: False")
+    logger.info(f"Distributed training: {dist.is_initialized()}")
     
     logger.info("Starting tokenizer fine-tuning training...")
     print("Starting tokenizer fine-tuning training...")
     best_val_loss = train_tokenizer(tokenizer, device, config, config.tokenizer_save_path, logger)
     
-    final_msg = f"Tokenizer training completed! Best validation loss: {best_val_loss:.4f}\nModel saved to: {config.tokenizer_save_path}"
+    final_msg = f"Tokenizer training run ended. Best validation loss: {best_val_loss:.4f}\nCheckpoints: {config.tokenizer_save_path}"
     logger.info(final_msg)
     print(final_msg)
+    if dist.is_initialized():
+        dist.destroy_process_group()
 
 
 if __name__ == "__main__":

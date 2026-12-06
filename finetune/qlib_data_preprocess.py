@@ -1,14 +1,17 @@
 import os
-import pickle
 import numpy as np
 import pandas as pd
 import qlib
 from qlib.config import REG_CN
 from qlib.data import D
 from qlib.data.dataset.loader import QlibDataLoader
-from tqdm import trange
+from tqdm import tqdm, trange
 
 from config import Config
+try:
+    from finetune.qlib_frames import save_frames
+except ImportError:  # run as a script: finetune/ is on sys.path, the repository root is not
+    from qlib_frames import save_frames
 
 
 class QlibDataPreprocessor:
@@ -58,17 +61,21 @@ class QlibDataPreprocessor:
         data_df = QlibDataLoader(config=data_fields_qlib).load(
             self.config.instrument, real_start_time, real_end_time
         )
-        data_df = data_df.stack().unstack(level=1)  # Reshape for easier access.
+        if not data_df.index.is_unique:
+            raise ValueError("Qlib returned duplicate (datetime, instrument) rows")
+        instrument_level = 'instrument' if 'instrument' in data_df.index.names else 1
+        value_dtype = np.result_type(*data_df.dtypes.tolist())
+        renamed = {f'${field}': field for field in self.data_fields}
 
-        symbol_list = list(data_df.columns)
-        for i in trange(len(symbol_list), desc="Processing Symbols"):
-            symbol = symbol_list[i]
-            symbol_df = data_df[symbol]
-
-            # Pivot the table to have features as columns and datetime as index.
-            symbol_df = symbol_df.reset_index().rename(columns={'level_1': 'field'})
-            symbol_df = pd.pivot(symbol_df, index='datetime', columns='field', values=symbol)
-            symbol_df = symbol_df.rename(columns={f'${field}': field for field in self.data_fields})
+        # One instrument at a time. A dense (datetime x field) x instrument copy of the whole
+        # universe (stack().unstack()) multiplies memory on sparse data and stalls on large data.
+        groups = data_df.groupby(level=instrument_level, sort=True)
+        for symbol, symbol_df in tqdm(groups, total=groups.ngroups, desc="Processing Symbols"):
+            symbol_df = symbol_df.droplevel(instrument_level).sort_index().astype(value_dtype)
+            # Index named 'datetime' without a frequency attribute, columns named 'field'.
+            symbol_df.index = pd.DatetimeIndex(symbol_df.index, freq=None, name='datetime')
+            symbol_df = symbol_df.rename(columns=renamed)
+            symbol_df.columns.name = 'field'
 
             # Calculate amount and select final features.
             symbol_df['vol'] = symbol_df['volume']
@@ -109,14 +116,10 @@ class QlibDataPreprocessor:
             val_data[symbol] = symbol_df[val_mask]
             test_data[symbol] = symbol_df[test_mask]
 
-        # Save the datasets using pickle.
+        # Save the datasets in the data-only frames format (finetune/qlib_frames.py).
         os.makedirs(self.config.dataset_path, exist_ok=True)
-        with open(f"{self.config.dataset_path}/train_data.pkl", 'wb') as f:
-            pickle.dump(train_data, f)
-        with open(f"{self.config.dataset_path}/val_data.pkl", 'wb') as f:
-            pickle.dump(val_data, f)
-        with open(f"{self.config.dataset_path}/test_data.pkl", 'wb') as f:
-            pickle.dump(test_data, f)
+        for name, split in [('train', train_data), ('val', val_data), ('test', test_data)]:
+            save_frames(f"{self.config.dataset_path}/{name}_data.npz", split)
 
         print("Datasets prepared and saved successfully.")
 

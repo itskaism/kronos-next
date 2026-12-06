@@ -32,12 +32,14 @@ class Config:
         # =================================================================
         # Note: The validation/test set starts earlier than the training/validation set ends
         # to account for the `lookback_window`.
+        # QlibDataset retains this validation context as input, but excludes rows
+        # through train_time_range[1] from next-token and reconstruction losses.
         self.train_time_range = ["2011-01-01", "2022-12-31"]
         self.val_time_range = ["2022-09-01", "2024-06-30"]
         self.test_time_range = ["2024-04-01", "2025-06-05"]
         self.backtest_time_range = ["2024-07-01", "2025-06-05"]
 
-        # TODO: Directory to save the processed, pickled datasets.
+        # TODO: Directory for the processed train/val/test datasets (*.npz, see qlib_frames.py).
         self.dataset_path = "./data/processed_datasets"
 
         # =================================================================
@@ -60,6 +62,14 @@ class Config:
 
         # Gradient accumulation to simulate a larger batch size.
         self.accumulation_steps = 1
+        # Checkpoints contain complete optimizer-boundary state, not inference weights.
+        self.resume_from = None
+        self.checkpoint_interval = 0
+        self.stop_after_step = 0
+        self.num_workers = 2
+        self.persistent_workers = False
+        self.adapter_rank = 0  # Predictor-only LoRA; zero retains full fine-tuning.
+        self.adapter_alpha = 1.0
 
         # AdamW optimizer parameters.
         self.adam_beta1 = 0.9
@@ -72,13 +82,12 @@ class Config:
         # =================================================================
         # Experiment Logging & Saving
         # =================================================================
-        self.use_comet = True # Set to False if you don't want to use Comet ML
+        comet_api_key = os.getenv("COMET_API_KEY")
+        self.use_comet = bool(comet_api_key)
         self.comet_config = {
-            # It is highly recommended to load secrets from environment variables
-            # for security purposes. Example: os.getenv("COMET_API_KEY")
-            "api_key": "YOUR_COMET_API_KEY",
-            "project_name": "Kronos-Finetune-Demo",
-            "workspace": "your_comet_workspace" # TODO: Change to your Comet ML workspace name
+            "api_key": comet_api_key,
+            "project_name": os.getenv("COMET_PROJECT_NAME", "Kronos-Finetune-Demo"),
+            "workspace": os.getenv("COMET_WORKSPACE")
         }
         self.comet_tag = 'finetune_demo'
         self.comet_name = 'finetune_demo'

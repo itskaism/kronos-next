@@ -1,0 +1,42 @@
+name: Feature request
+description: Propose new behaviour or a change to existing behaviour.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what stops you today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: What should kronos-next do? Include an API sketch if it helps.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Model or tokenizer
+        - Forecasting API
+        - Fine-tuning
+        - ONNX
+        - Web UI
+        - Data tools
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: input
+    id: upstream
+    attributes:
+      label: Related upstream issue or pull request
+      description: Link to a shiyu-coder/Kronos issue or pull request, if there is one.

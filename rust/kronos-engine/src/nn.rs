@@ -1,0 +1,342 @@
+//! Layers of `model/module.py` in eval mode (dropout is the identity and is left out).
+//!
+//! Each layer issues the same libtorch operations, in the same order, as its Python counterpart, so
+//! that float32 results agree to rounding.
+
+use tch::{Device, Kind, Tensor};
+
+use crate::checkpoint::Weights;
+use crate::error::{Error, Result};
+
+/// `nn.Linear`: `F.linear(x, weight, bias)`.
+pub struct Linear {
+    weight: Tensor,
+    bias: Option<Tensor>,
+}
+
+impl Linear {
+    pub fn load(
+        w: &mut Weights,
+        prefix: &str,
+        input: i64,
+        output: i64,
+        bias: bool,
+    ) -> Result<Self> {
+        let weight = w.take(&format!("{prefix}.weight"), &[output, input])?;
+        let bias = if bias {
+            Some(w.take(&format!("{prefix}.bias"), &[output])?)
+        } else {
+            None
+        };
+        Ok(Self { weight, bias })
+    }
+
+    pub fn forward(&self, x: &Tensor) -> Tensor {
+        x.linear(&self.weight, self.bias.as_ref())
+    }
+}
+
+/// `nn.Embedding` lookup without padding index.
+pub struct Embedding {
+    weight: Tensor,
+}
+
+impl Embedding {
+    pub fn load(w: &mut Weights, name: &str, rows: i64, dim: i64) -> Result<Self> {
+        Ok(Self {
+            weight: w.take(name, &[rows, dim])?,
+        })
+    }
+
+    pub fn forward(&self, ids: &Tensor) -> Tensor {
+        Tensor::embedding(&self.weight, ids, -1, false, false)
+    }
+}
+
+/// `RMSNorm`: `x * rsqrt(mean(x * x, -1) + eps) * weight` with eps = 1e-5.
+pub struct RmsNorm {
+    weight: Tensor,
+}
+
+impl RmsNorm {
+    pub fn load(w: &mut Weights, prefix: &str, dim: i64) -> Result<Self> {
+        Ok(Self {
+            weight: w.take(&format!("{prefix}.weight"), &[dim])?,
+        })
+    }
+
+    pub fn forward(&self, x: &Tensor) -> Tensor {
+        let mean_square = (x * x).mean_dim(-1, true, None::<Kind>);
+        x * (mean_square + 1e-5).rsqrt() * &self.weight
+    }
+}
+
+/// `FeedForward`: `w2(silu(w1(x)) * w3(x))`, all without bias.
+pub struct FeedForward {
+    w1: Linear,
+    w2: Linear,
+    w3: Linear,
+}
+
+impl FeedForward {
+    pub fn load(w: &mut Weights, prefix: &str, d_model: i64, ff_dim: i64) -> Result<Self> {
+        Ok(Self {
+            w1: Linear::load(w, &format!("{prefix}.w1"), d_model, ff_dim, false)?,
+            w2: Linear::load(w, &format!("{prefix}.w2"), ff_dim, d_model, false)?,
+            w3: Linear::load(w, &format!("{prefix}.w3"), d_model, ff_dim, false)?,
+        })
+    }
+
+    pub fn forward(&self, x: &Tensor) -> Tensor {
+        self.w2
+            .forward(&(self.w1.forward(x).silu() * self.w3.forward(x)))
+    }
+}
+
+/// Rotary frequencies of one attention module (`rotary.inv_freq`, read from the checkpoint).
+pub struct Rotary {
+    inv_freq: Tensor,
+}
+
+/// Cosine and sine tables `[1, 1, len, head_dim]` for positions `0..len`.
+pub struct RopeTable {
+    cos: Tensor,
+    sin: Tensor,
+}
+
+impl Rotary {
+    pub fn load(w: &mut Weights, prefix: &str, head_dim: i64) -> Result<Self> {
+        Ok(Self {
+            inv_freq: w.take(&format!("{prefix}.rotary.inv_freq"), &[head_dim / 2])?,
+        })
+    }
+
+    /// Fails unless `other` carries bitwise the same frequencies, so one table can serve both.
+    pub fn ensure_same(&self, other: &Rotary, path: &std::path::Path) -> Result<()> {
+        if self.inv_freq.equal(&other.inv_freq) {
+            Ok(())
+        } else {
+            Err(Error::Checkpoint {
+                path: path.to_path_buf(),
+                message: "rotary frequencies differ between layers".into(),
+            })
+        }
+    }
+
+    /// Builds the tables for `len` positions the way `_update_cos_sin_cache` does: float32
+    /// `outer(arange(len), inv_freq)`, duplicated along the last axis.
+    pub fn table(&self, len: i64, device: Device) -> RopeTable {
+        let positions = Tensor::arange(len, (Kind::Float, device));
+        let freqs = positions.outer(&self.inv_freq);
+        let angles = Tensor::cat(&[&freqs, &freqs], -1);
+        RopeTable {
+            cos: angles.cos().unsqueeze(0).unsqueeze(0),
+            sin: angles.sin().unsqueeze(0).unsqueeze(0),
+        }
+    }
+}
+
+fn rotate_half(x: &Tensor) -> Tensor {
+    let halves = x.chunk(2, -1);
+    Tensor::cat(&[&(-&halves[1]), &halves[0]], -1)
+}
+
+impl RopeTable {
+    /// `RotaryPositionalEmbedding.forward`: keys take positions `0..k_len`; queries take the positions
+    /// of the key suffix, `k_len - q_len..k_len`. The table must cover exactly `k_len` positions.
+    pub fn apply(&self, q: &Tensor, k: &Tensor) -> (Tensor, Tensor) {
+        let q_len = q.size()[2];
+        let k_len = k.size()[2];
+        assert_eq!(self.cos.size()[2], k_len, "rotary table length");
+        assert!(
+            q_len <= k_len,
+            "RoPE query length must not exceed key length"
+        );
+        let q_cos = self.cos.narrow(2, k_len - q_len, q_len);
+        let q_sin = self.sin.narrow(2, k_len - q_len, q_len);
+        (
+            q * q_cos + rotate_half(q) * q_sin,
+            k * &self.cos + rotate_half(k) * &self.sin,
+        )
+    }
+}
+
+struct Projections {
+    q: Linear,
+    k: Linear,
+    v: Linear,
+    out: Linear,
+    n_heads: i64,
+    head_dim: i64,
+}
+
+impl Projections {
+    fn load(w: &mut Weights, prefix: &str, d_model: i64, n_heads: i64) -> Result<Self> {
+        Ok(Self {
+            q: Linear::load(w, &format!("{prefix}.q_proj"), d_model, d_model, true)?,
+            k: Linear::load(w, &format!("{prefix}.k_proj"), d_model, d_model, true)?,
+            v: Linear::load(w, &format!("{prefix}.v_proj"), d_model, d_model, true)?,
+            out: Linear::load(w, &format!("{prefix}.out_proj"), d_model, d_model, true)?,
+            n_heads,
+            head_dim: d_model / n_heads,
+        })
+    }
+
+    /// `[B, L, d] -> [B, H, L, d / H]`.
+    fn heads(&self, x: &Tensor) -> Tensor {
+        let size = x.size();
+        x.view([size[0], size[1], self.n_heads, self.head_dim])
+            .transpose(1, 2)
+    }
+
+    /// `[B, H, L, d / H] -> [B, L, d]` followed by the output projection.
+    fn merge(&self, x: &Tensor) -> Tensor {
+        let size = x.size();
+        let merged =
+            x.transpose(1, 2)
+                .contiguous()
+                .view([size[0], size[2], self.n_heads * self.head_dim]);
+        self.out.forward(&merged)
+    }
+}
+
+/// `MultiHeadAttentionWithRoPE` without padding mask: causal SDPA (`is_causal=True`).
+pub struct SelfAttention {
+    proj: Projections,
+    pub rotary: Rotary,
+}
+
+impl SelfAttention {
+    pub fn load(w: &mut Weights, prefix: &str, d_model: i64, n_heads: i64) -> Result<Self> {
+        Ok(Self {
+            proj: Projections::load(w, prefix, d_model, n_heads)?,
+            rotary: Rotary::load(w, prefix, d_model / n_heads)?,
+        })
+    }
+
+    pub fn forward(&self, x: &Tensor, rope: &RopeTable) -> Tensor {
+        let q = self.proj.heads(&self.proj.q.forward(x));
+        let k = self.proj.heads(&self.proj.k.forward(x));
+        let v = self.proj.heads(&self.proj.v.forward(x));
+        let (q, k) = rope.apply(&q, &k);
+        let out = Tensor::scaled_dot_product_attention(
+            &q,
+            &k,
+            &v,
+            None::<Tensor>,
+            0.0,
+            true,
+            None,
+            false,
+        );
+        self.proj.merge(&out)
+    }
+}
+
+/// `_causal_allow_mask`: query row `i` stands for key position `k_len - q_len + i` and may attend to
+/// keys up to and including it.
+pub fn causal_allow_mask(q_len: i64, k_len: i64, device: Device) -> Tensor {
+    let queries = (Tensor::arange(q_len, (Kind::Int64, device)) + (k_len - q_len)).unsqueeze(1);
+    let keys = Tensor::arange(k_len, (Kind::Int64, device)).unsqueeze(0);
+    keys.le_tensor(&queries)
+}
+
+/// `MultiHeadCrossAttentionWithRoPE` without padding mask: the causal allow-mask is applied in eval
+/// mode too.
+pub struct CrossAttention {
+    proj: Projections,
+    rotary: Rotary,
+}
+
+impl CrossAttention {
+    pub fn load(w: &mut Weights, prefix: &str, d_model: i64, n_heads: i64) -> Result<Self> {
+        Ok(Self {
+            proj: Projections::load(w, prefix, d_model, n_heads)?,
+            rotary: Rotary::load(w, prefix, d_model / n_heads)?,
+        })
+    }
+
+    pub fn forward(&self, query: &Tensor, key_value: &Tensor) -> Tensor {
+        let q = self.proj.heads(&self.proj.q.forward(query));
+        let k = self.proj.heads(&self.proj.k.forward(key_value));
+        let v = self.proj.heads(&self.proj.v.forward(key_value));
+        let (batch, q_len, k_len) = (q.size()[0], q.size()[2], k.size()[2]);
+        let rope = self.rotary.table(k_len, key_value.device());
+        let (q, k) = rope.apply(&q, &k);
+        let mask = causal_allow_mask(q_len, k_len, query.device())
+            .unsqueeze(0)
+            .unsqueeze(0)
+            .expand([batch, self.proj.n_heads, q_len, k_len], false);
+        let out =
+            Tensor::scaled_dot_product_attention(&q, &k, &v, Some(&mask), 0.0, false, None, false);
+        self.proj.merge(&out)
+    }
+}
+
+/// Pre-norm `TransformerBlock`: `x + attn(norm1(x))`, then `x + ffn(norm2(x))`.
+pub struct TransformerBlock {
+    norm1: RmsNorm,
+    pub attn: SelfAttention,
+    norm2: RmsNorm,
+    ffn: FeedForward,
+}
+
+impl TransformerBlock {
+    pub fn load(
+        w: &mut Weights,
+        prefix: &str,
+        d_model: i64,
+        n_heads: i64,
+        ff_dim: i64,
+    ) -> Result<Self> {
+        Ok(Self {
+            norm1: RmsNorm::load(w, &format!("{prefix}.norm1"), d_model)?,
+            attn: SelfAttention::load(w, &format!("{prefix}.self_attn"), d_model, n_heads)?,
+            norm2: RmsNorm::load(w, &format!("{prefix}.norm2"), d_model)?,
+            ffn: FeedForward::load(w, &format!("{prefix}.ffn"), d_model, ff_dim)?,
+        })
+    }
+
+    pub fn forward(&self, x: &Tensor, rope: &RopeTable) -> Tensor {
+        let x = x + self.attn.forward(&self.norm1.forward(x), rope);
+        &x + self.ffn.forward(&self.norm2.forward(&x))
+    }
+}
+
+/// A stack of blocks whose rotary frequencies are identical, so one table per length serves all.
+pub struct BlockStack {
+    blocks: Vec<TransformerBlock>,
+}
+
+impl BlockStack {
+    pub fn load(
+        w: &mut Weights,
+        prefix: &str,
+        count: i64,
+        d_model: i64,
+        n_heads: i64,
+        ff_dim: i64,
+        path: &std::path::Path,
+    ) -> Result<Self> {
+        let blocks = (0..count)
+            .map(|i| TransformerBlock::load(w, &format!("{prefix}.{i}"), d_model, n_heads, ff_dim))
+            .collect::<Result<Vec<_>>>()?;
+        for block in blocks.iter().skip(1) {
+            blocks[0]
+                .attn
+                .rotary
+                .ensure_same(&block.attn.rotary, path)?;
+        }
+        Ok(Self { blocks })
+    }
+
+    pub fn forward(&self, x: &Tensor) -> Tensor {
+        let Some(first) = self.blocks.first() else {
+            return x.shallow_clone();
+        };
+        let rope = first.attn.rotary.table(x.size()[1], x.device());
+        self.blocks
+            .iter()
+            .fold(x.shallow_clone(), |x, block| block.forward(&x, &rope))
+    }
+}

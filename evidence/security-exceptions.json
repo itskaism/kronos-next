@@ -1,0 +1,17 @@
+{
+  "exceptions": [],
+  "manifest_hash": "5233d7df9cfa6b81ebb68b475bac893751cdb9ef39357ebe02807206a89c3c43",
+  "schema_version": 2,
+  "source_containment": [
+    {
+      "advisory_id": "GHSA-rrmf-rvhw-rf47",
+      "forbidden_api_prefixes": [
+        "torch.jit"
+      ],
+      "roots": [
+        "kronos_ops",
+        "model"
+      ]
+    }
+  ]
+}

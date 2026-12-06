@@ -1,9 +1,84 @@
+import contextlib
 import os
+import math
 import random
 import datetime
 import numpy as np
 import torch
 import torch.distributed as dist
+from torch.nn.parallel import DistributedDataParallel
+from torch.utils.data.distributed import DistributedSampler
+
+DDP_TIMEOUT_ENV = "KRONOS_DDP_TIMEOUT_MINUTES"
+DDP_TIMEOUT_MINUTES = 120.0
+
+
+def ddp_collective_timeout() -> datetime.timedelta:
+    """How long one collective may wait before the backend aborts the job.
+
+    PyTorch's default for NCCL is ten minutes. In these trainers the other ranks wait inside a broadcast
+    while rank 0 forecasts the validation cohort (``finetune_csv.forecast_validation.rank_zero_call``), which
+    can take longer on a large cohort: the default would abort a healthy run. Two hours unless
+    ``KRONOS_DDP_TIMEOUT_MINUTES`` names another positive number of minutes.
+    """
+    raw = os.environ.get(DDP_TIMEOUT_ENV, "").strip()
+    try:
+        minutes = float(raw) if raw else DDP_TIMEOUT_MINUTES
+    except ValueError:
+        minutes = math.nan
+    if not math.isfinite(minutes) or minutes <= 0:
+        raise ValueError(f"{DDP_TIMEOUT_ENV} must be a positive number of minutes, got {raw!r}")
+    return datetime.timedelta(minutes=minutes)
+
+
+class ValidationSampler(DistributedSampler):
+    """Equal forward counts across ranks, with unscored padding replicas."""
+
+    def __init__(self, dataset, num_replicas, rank):
+        super().__init__(dataset, num_replicas=num_replicas, rank=rank, shuffle=False)
+
+    def __iter__(self):
+        size = len(self.dataset)
+        for position in range(self.rank, self.total_size, self.num_replicas):
+            yield position % size, position >= size
+
+
+def masked_reconstruction_loss(prediction, target, loss_exclude):
+    """Mean squared error over owned rows only (True excludes loss)."""
+    selected = ~loss_exclude
+    errors = (prediction[selected] - target[selected]).square()
+    return errors.sum() / max(errors.numel(), 1)
+
+
+def validation_mean(loss_sum, owned_target_count):
+    """Fail closed only after the global validation ownership reduction."""
+    if owned_target_count <= 0:
+        raise ValueError("Validation has no owned targets; refusing checkpoint selection")
+    return loss_sum / owned_target_count
+
+
+def microbatch_slices(batch_size, accumulation_steps):
+    """Partition every sample exactly once, rejecting empty microbatches."""
+    if not isinstance(accumulation_steps, int) or not 1 <= accumulation_steps <= batch_size:
+        raise ValueError("accumulation_steps must be between 1 and the actual batch size")
+    return tuple(
+        slice(i * batch_size // accumulation_steps, (i + 1) * batch_size // accumulation_steps)
+        for i in range(accumulation_steps)
+    )
+
+
+def accumulating_microbatches(model, batch_size, accumulation_steps):
+    """Yield ``(slice, context)`` per micro-batch; run its forward and backward inside ``context``.
+
+    Under DDP, every micro-batch except the last runs in ``model.no_sync()``, so
+    the accumulated gradients are all-reduced once, by the backward pass of the
+    micro-batch that ends in the optimizer step. Other models get a null context.
+    """
+    slices = microbatch_slices(batch_size, accumulation_steps)
+    defer_sync = isinstance(model, DistributedDataParallel)
+    last = len(slices) - 1
+    for index, batch_slice in enumerate(slices):
+        yield batch_slice, model.no_sync() if defer_sync and index < last else contextlib.nullcontext()
 
 
 def setup_ddp():
@@ -19,8 +94,10 @@ def setup_ddp():
     """
     if not dist.is_available():
         raise RuntimeError("torch.distributed is not available.")
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA training was requested but CUDA is unavailable")
 
-    dist.init_process_group(backend="nccl")
+    dist.init_process_group(backend="nccl", timeout=ddp_collective_timeout())
     rank = int(os.environ["RANK"])
     world_size = int(os.environ["WORLD_SIZE"])
     local_rank = int(os.environ["LOCAL_RANK"])
@@ -59,25 +136,22 @@ def set_seed(seed: int, rank: int = 0):
         torch.backends.cudnn.benchmark = False
 
 
+def format_parameter_count(total_params: int) -> str:
+    """Human-readable parameter count such as "49", "50.5K", "7.1M" or "175.0B".
+
+    The unit steps up when one decimal of the smaller unit would print "1000.0".
+    """
+    if total_params < 1000:
+        return str(int(total_params))
+    for scale, unit in ((1e3, "K"), (1e6, "M")):
+        if round(total_params / scale, 1) < 1000:
+            return f"{total_params / scale:.1f}{unit}"
+    return f"{total_params / 1e9:.1f}B"
+
+
 def get_model_size(model: torch.nn.Module) -> str:
-    """
-    Calculates the number of trainable parameters in a PyTorch model and returns
-    it as a human-readable string.
-
-    Args:
-        model (torch.nn.Module): The PyTorch model.
-
-    Returns:
-        str: A string representing the model size (e.g., "175.0B", "7.1M", "50.5K").
-    """
-    total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
-
-    if total_params >= 1e9:
-        return f"{total_params / 1e9:.1f}B"  # Billions
-    elif total_params >= 1e6:
-        return f"{total_params / 1e6:.1f}M"  # Millions
-    else:
-        return f"{total_params / 1e3:.1f}K"  # Thousands
+    """Number of trainable parameters of a model as a human-readable string."""
+    return format_parameter_count(sum(p.numel() for p in model.parameters() if p.requires_grad))
 
 
 def reduce_tensor(tensor: torch.Tensor, world_size: int, op=dist.ReduceOp.SUM) -> torch.Tensor:
@@ -113,6 +187,3 @@ def format_time(seconds: float) -> str:
         str: The formatted time string (e.g., "0:15:32").
     """
     return str(datetime.timedelta(seconds=int(seconds)))
-
-
-

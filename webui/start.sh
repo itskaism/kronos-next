@@ -17,19 +17,14 @@ if [ ! -f "app.py" ]; then
     exit 1
 fi
 
-# Check dependencies
+# Check dependencies. Nothing is installed from here (webui/run.py does the same): the environment is the user's.
 echo "📦 Checking dependencies..."
 if ! python3 -c "import flask, flask_cors, pandas, numpy, plotly" &> /dev/null; then
-    echo "⚠️  Missing dependencies, installing..."
-    pip3 install -r requirements.txt
-    if [ $? -ne 0 ]; then
-        echo "❌ Dependencies installation failed"
-        exit 1
-    fi
-    echo "✅ Dependencies installation completed"
-else
-    echo "✅ All dependencies installed"
+    echo "Missing dependencies. Install them in the environment you chose, then start again:"
+    echo "    python3 -m pip install -r requirements.txt"
+    exit 1
 fi
+echo "✅ All dependencies installed"
 
 # Start application
 echo "🌐 Starting Web server..."

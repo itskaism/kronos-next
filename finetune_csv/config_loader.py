@@ -1,6 +1,24 @@
 import os
+import re
 import yaml
 from typing import Dict, Any
+import torch
+from finetune_csv.preprocessing import validate_data_contract
+from kronos_ops.checkpoint_pairing import published_pair_problem
+
+
+DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "configs", "config_xauusd.yaml")
+
+
+def training_device(config, local_rank=None):
+    """Training requires CUDA; explicit CPU mode is not supported."""
+    if not config.use_cuda:
+        raise RuntimeError("Training requires CUDA; CPU training is forbidden")
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA training was requested but CUDA is unavailable")
+    index = config.device_id if local_rank is None else local_rank
+    torch.cuda.set_device(index)
+    return torch.device(f"cuda:{index}")
 
 
 class ConfigLoader:
@@ -18,34 +36,50 @@ class ConfigLoader:
         with open(self.config_path, 'r', encoding='utf-8') as f:
             config = yaml.safe_load(f)
         
+        config = self._expand_environment_values(config)
         config = self._resolve_dynamic_paths(config)
         
         return config
+
+    def _expand_environment_values(self, value):
+        """Expand environment variables and user home markers in config strings."""
+        if isinstance(value, dict):
+            return {key: self._expand_environment_values(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [self._expand_environment_values(item) for item in value]
+        if isinstance(value, str):
+            references = re.findall(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))", value)
+            missing = sorted({braced or plain for braced, plain in references if (braced or plain) not in os.environ})
+            if missing:
+                raise ValueError(f"Unresolved environment variables: {', '.join(missing)}; set them or use explicit local paths")
+            return os.path.expanduser(os.path.expandvars(value))
+        return value
     
     def _resolve_dynamic_paths(self, config: Dict[str, Any]) -> Dict[str, Any]:
 
-        exp_name = config.get('model_paths', {}).get('exp_name', '')
+        model_paths = config.get('model_paths') or {}
+        exp_name = model_paths.get('exp_name', '')
         if not exp_name:
             return config
-        
-        base_path = config.get('model_paths', {}).get('base_path', '')
-        path_templates = {
-            'base_save_path': f"{base_path}/{exp_name}",
-            'finetuned_tokenizer': f"{base_path}/{exp_name}/tokenizer/best_model"
-        }
-        
-        if 'model_paths' in config:
-            for key, template in path_templates.items():
-                if key in config['model_paths']:
-                    # only use template when the original value is empty string
-                    current_value = config['model_paths'][key]
-                    if current_value == "" or current_value is None:
-                        config['model_paths'][key] = template
-                    else:
-                        # if the original value is not empty, use template to replace the {exp_name} placeholder
-                        if isinstance(current_value, str) and '{exp_name}' in current_value:
-                            config['model_paths'][key] = current_value.format(exp_name=exp_name)
-        
+
+        def resolve(key, automatic):
+            if key not in model_paths:
+                return
+            current_value = model_paths[key]
+            # An empty value asks for the automatic path; otherwise only the {exp_name} placeholder is filled in.
+            if current_value == "" or current_value is None:
+                model_paths[key] = automatic()
+            elif isinstance(current_value, str) and '{exp_name}' in current_value:
+                model_paths[key] = current_value.format(exp_name=exp_name)
+
+        experiment_root = f"{model_paths.get('base_path', '')}/{exp_name}"
+        resolve('base_save_path', lambda: experiment_root)
+        # The automatic tokenizer checkpoint is where the tokenizer stage saves its best model
+        # (CustomFinetuneConfig._compute_full_paths), also under a custom save directory or name.
+        resolve('finetuned_tokenizer', lambda: os.path.join(
+            model_paths.get('base_save_path') or experiment_root,
+            model_paths.get('tokenizer_save_name', 'tokenizer'), 'best_model'))
+
         return config
     
     def get(self, key: str, default=None):
@@ -111,7 +145,7 @@ class CustomFinetuneConfig:
     def __init__(self, config_path: str = None):
 
         if config_path is None:
-            config_path = os.path.join(os.path.dirname(__file__), 'config.yaml')
+            config_path = DEFAULT_CONFIG_PATH
         
         self.loader = ConfigLoader(config_path)
         self._load_all_configs()
@@ -120,10 +154,22 @@ class CustomFinetuneConfig:
 
         data_config = self.loader.get_data_config()
         self.data_path = data_config.get('data_path')
-        self.lookback_window = data_config.get('lookback_window', 512)
+        self.data_contract = data_config.get('contract')
+        self.lookback_window = data_config.get('lookback_window', 463)
         self.predict_window = data_config.get('predict_window', 48)
         self.max_context = data_config.get('max_context', 512)
+        window = self.lookback_window + self.predict_window + 1
+        if window > self.max_context:
+            # Each training window holds lookback + predict + 1 rows; inference attends to at most max_context.
+            raise ValueError(
+                f"data.lookback_window + data.predict_window + 1 = {window} rows exceeds data.max_context = "
+                f"{self.max_context}; reduce lookback_window to at most "
+                f"{self.max_context - self.predict_window - 1} or shorten predict_window")
         self.clip = data_config.get('clip', 5.0)
+        self.split_mode = data_config.get('split_mode', 'ratio')
+        self.train_end_time = data_config.get('train_end_time')
+        self.val_end_time = data_config.get('val_end_time')
+        self.test_end_time = data_config.get('test_end_time')
         self.train_ratio = data_config.get('train_ratio', 0.9)
         self.val_ratio = data_config.get('val_ratio', 0.1)
         self.test_ratio = data_config.get('test_ratio', 0.0)
@@ -149,11 +195,20 @@ class CustomFinetuneConfig:
         self.adam_beta2 = training_config.get('adam_beta2', 0.95)
         self.adam_weight_decay = training_config.get('adam_weight_decay', 0.1)
         self.accumulation_steps = training_config.get('accumulation_steps', 1)
+        self.resume_from = training_config.get('resume_from')
+        self.checkpoint_interval = training_config.get('checkpoint_interval', 0)
+        self.stop_after_step = training_config.get('stop_after_step', 0)
+        self.persistent_workers = training_config.get('persistent_workers', False)
+        self.adapter_rank = training_config.get('adapter_rank', 0)
+        self.adapter_alpha = training_config.get('adapter_alpha', 1.0)
         
         model_paths = self.loader.get_model_paths()
         self.exp_name = model_paths.get('exp_name', 'default_experiment')
         self.pretrained_tokenizer_path = model_paths.get('pretrained_tokenizer')
         self.pretrained_predictor_path = model_paths.get('pretrained_predictor')
+        pair_problem = published_pair_problem(self.pretrained_predictor_path, self.pretrained_tokenizer_path)
+        if pair_problem:
+            raise ValueError(pair_problem)
         self.base_save_path = model_paths.get('base_save_path')
         self.tokenizer_save_name = model_paths.get('tokenizer_save_name', 'tokenizer')
         self.basemodel_save_name = model_paths.get('basemodel_save_name', 'basemodel')
@@ -180,6 +235,19 @@ class CustomFinetuneConfig:
         self.ddp_backend = distributed_config.get('backend', 'nccl')
         
         self._compute_full_paths()
+        if self.data_contract is not None:
+            self._validate_xau_inputs()
+
+    def _validate_xau_inputs(self):
+        if not self.data_path or not os.path.isfile(self.data_path):
+            raise FileNotFoundError("Set data.data_path (KRONOS_XAUUSD_CSV) to an existing user-owned XAUUSD CSV; no bundled market data is supplied")
+        validate_data_contract(self.data_contract)
+        if self.split_mode != 'time' or self.train_end_time is None or self.val_end_time is None:
+            raise ValueError("XAUUSD training requires split_mode: time and explicit train_end_time/val_end_time from the available data")
+        for key, path in (("pretrained_tokenizer", self.pretrained_tokenizer_path),
+                          ("pretrained_predictor", self.pretrained_predictor_path)):
+            if not path or not os.path.isdir(path):
+                raise FileNotFoundError(f"model_paths.{key} must be an existing local checkpoint directory; this config does not download models")
     
     def _compute_full_paths(self):
 
@@ -193,10 +261,15 @@ class CustomFinetuneConfig:
 
         return {
             'data_path': self.data_path,
+            'data_contract': self.data_contract,
             'lookback_window': self.lookback_window,
             'predict_window': self.predict_window,
             'max_context': self.max_context,
             'clip': self.clip,
+            'split_mode': self.split_mode,
+            'train_end_time': self.train_end_time,
+            'val_end_time': self.val_end_time,
+            'test_end_time': self.test_end_time,
             'train_ratio': self.train_ratio,
             'val_ratio': self.val_ratio,
             'test_ratio': self.test_ratio,
@@ -210,6 +283,10 @@ class CustomFinetuneConfig:
             'adam_beta2': self.adam_beta2,
             'adam_weight_decay': self.adam_weight_decay,
             'accumulation_steps': self.accumulation_steps,
+            'resume_from': self.resume_from,
+            'checkpoint_interval': self.checkpoint_interval,
+            'stop_after_step': self.stop_after_step,
+            'persistent_workers': self.persistent_workers,
             'pretrained_model_path': self.pretrained_tokenizer_path,
             'save_path': self.tokenizer_save_path,
             'use_comet': self.use_comet
@@ -219,10 +296,15 @@ class CustomFinetuneConfig:
 
         return {
             'data_path': self.data_path,
+            'data_contract': self.data_contract,
             'lookback_window': self.lookback_window,
             'predict_window': self.predict_window,
             'max_context': self.max_context,
             'clip': self.clip,
+            'split_mode': self.split_mode,
+            'train_end_time': self.train_end_time,
+            'val_end_time': self.val_end_time,
+            'test_end_time': self.test_end_time,
             'train_ratio': self.train_ratio,
             'val_ratio': self.val_ratio,
             'test_ratio': self.test_ratio,
@@ -236,6 +318,12 @@ class CustomFinetuneConfig:
             'adam_beta1': self.adam_beta1,
             'adam_beta2': self.adam_beta2,
             'adam_weight_decay': self.adam_weight_decay,
+            'resume_from': self.resume_from,
+            'checkpoint_interval': self.checkpoint_interval,
+            'stop_after_step': self.stop_after_step,
+            'persistent_workers': self.persistent_workers,
+            'adapter_rank': self.adapter_rank,
+            'adapter_alpha': self.adapter_alpha,
             'pretrained_tokenizer_path': self.finetuned_tokenizer_path,
             'pretrained_predictor_path': self.pretrained_predictor_path,
             'save_path': self.basemodel_save_path,
@@ -251,6 +339,13 @@ class CustomFinetuneConfig:
         print(f"Data path: {self.data_path}")
         print(f"Lookback window: {self.lookback_window}")
         print(f"Predict window: {self.predict_window}")
+        print(f"Split mode: {self.split_mode}")
+        if self.split_mode == 'time':
+            print(f"Train end time: {self.train_end_time}")
+            print(f"Validation end time: {self.val_end_time}")
+            print(f"Test end time: {self.test_end_time}")
+        else:
+            print(f"Split ratios: train={self.train_ratio}, val={self.val_ratio}, test={self.test_ratio}")
         print(f"Tokenizer training epochs: {self.tokenizer_epochs}")
         print(f"Basemodel training epochs: {self.basemodel_epochs}")
         print(f"Batch size: {self.batch_size}")

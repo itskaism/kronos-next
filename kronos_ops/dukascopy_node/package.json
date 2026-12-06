@@ -1,0 +1,9 @@
+{
+  "name": "kronos-dukascopy-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Explicit, bounded Dukascopy acquisition bridge for Kronos",
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test bridge.test.cjs" },
+  "dependencies": { "dukascopy-node": "1.51.0" }
+}

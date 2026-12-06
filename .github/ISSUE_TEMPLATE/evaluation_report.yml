@@ -1,0 +1,67 @@
+name: Evaluation report
+description: Report a measurement of forecast quality, good or bad.
+labels: ["evaluation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A forecast metric means little without a baseline. Compare against a
+        persistence (last-close) forecast on the same forecast origins, and
+        give enough detail for someone else to rerun the measurement.
+  - type: textarea
+    id: dataset
+    attributes:
+      label: Dataset
+      description: Instrument(s), timeframe, period, data source, and how the train, validation and test ranges were split.
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and checkpoint
+      description: Checkpoint IDs, and whether the model was fine-tuned (and on what).
+    validations:
+      required: true
+  - type: input
+    id: horizon
+    attributes:
+      label: Horizon
+      description: Forecast length in bars, and the number of forecast origins.
+    validations:
+      required: true
+  - type: input
+    id: sampling
+    attributes:
+      label: Sampling settings
+      placeholder: T=0.6, top_p=0.9, sample_count=10, seed=7
+    validations:
+      required: true
+  - type: textarea
+    id: metric
+    attributes:
+      label: Metric and results
+      description: Metric name, its definition if it is not standard, and the numbers.
+    validations:
+      required: true
+  - type: textarea
+    id: baseline
+    attributes:
+      label: Baseline
+      description: The same metric for a persistence (last-close) forecast on the same origins, and any other baseline you ran.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Code to reproduce
+      description: The exact commands or script, runnable from a clean checkout. Link a gist or repository if it is long.
+      render: python
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: kronos-next commit
+      description: Output of `git rev-parse --short HEAD`.
+    validations:
+      required: true

@@ -1,0 +1,43 @@
+cff-version: 1.2.0
+message: >-
+  If you use Kronos in research, please cite the paper by its original
+  authors (preferred-citation). To refer to this repository's code, cite it
+  as software.
+type: software
+title: kronos-next
+abstract: >-
+  A community-maintained continuation of the Kronos foundation model for
+  financial candlestick (K-line) forecasting.
+authors:
+  - name: kronos-next contributors
+repository-code: "https://github.com/itskaism/kronos-next"
+url: "https://github.com/itskaism/kronos-next"
+license: MIT
+keywords:
+  - time-series forecasting
+  - foundation model
+  - financial markets
+preferred-citation:
+  type: generic
+  title: "Kronos: A Foundation Model for the Language of Financial Markets"
+  authors:
+    - given-names: Yu
+      family-names: Shi
+    - given-names: Zongliang
+      family-names: Fu
+    - given-names: Shuo
+      family-names: Chen
+    - given-names: Bohan
+      family-names: Zhao
+    - given-names: Wei
+      family-names: Xu
+    - given-names: Changshui
+      family-names: Zhang
+    - given-names: Jian
+      family-names: Li
+  year: 2025
+  url: "https://arxiv.org/abs/2508.02739"
+  identifiers:
+    - type: other
+      value: "arXiv:2508.02739"
+      description: arXiv eprint, primary class q-fin.ST

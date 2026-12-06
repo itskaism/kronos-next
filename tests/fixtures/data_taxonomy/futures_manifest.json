@@ -1,0 +1,16 @@
+{
+  "asset_class": "futures",
+  "instrument_id": "ES_continuous",
+  "calendar_id": "cme_futures",
+  "expected_freq": "h",
+  "source": "synthetic_local_fixture",
+  "provenance": "tests/fixtures/data_taxonomy/futures_minimal.csv",
+  "metadata": {
+    "root_symbol": "ES",
+    "tick_size": 0.25,
+    "multiplier": 50,
+    "continuous_series_method": "calendar_roll",
+    "roll_mask_uri": "file:///fixtures/futures/ES/roll_mask.parquet",
+    "roll_audit_uri": "file:///fixtures/futures/ES/roll_audit.json"
+  }
+}

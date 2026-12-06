@@ -1,0 +1,92 @@
+# Changelog
+
+All notable changes to kronos-next are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+Entries are relative to upstream
+[shiyu-coder/Kronos](https://github.com/shiyu-coder/Kronos) at `67b630e`
+(2026-04-13). "Upstream #N" refers to an issue or pull request in that
+repository.
+
+## [Unreleased]
+
+### Added
+
+- `KronosPredictor.forecast` and `forecast_batch` return a `ForecastResult` with raw and repaired sample paths, means, empirical quantiles and per-path volatility, first-touch and excursion statistics (upstream #5, #24, #125, #375).
+- `seed` argument that gives each forecast request its own sampling stream (upstream #38).
+- Opt-in KV cache for inference with `use_cache=True`; off by default (upstream #217, #230).
+- Forecast metadata recording the effective seed, checkpoint and data hashes, normalisation and timestamps.
+- Support for timeframe-conditioned checkpoints through the `timeframe` and `timeframes` arguments.
+- ONNX export (`scripts/export_onnx.py`) and an optional ONNX CPU inference backend (`model/onnx_backend.py`).
+- `docs/loading-checkpoints.md`: loading checkpoints from a local folder, from the Hugging Face cache offline and through a mirror, with each loading error explained (upstream #11, #17, #47, #62, #103, #113, #122, #123, #146, #164, #165, #180, #195, #240).
+- The ONNX exporter accepts Hugging Face cache snapshot folders; links that leave the cache repository are still refused.
+- Exact resume (`--resume-from`, `--checkpoint-interval`, `--stop-after-step`), selected-best export recovery and predictor LoRA for the Qlib and CSV trainers.
+- Evaluation and data-integrity helpers in `kronos_ops`: point-in-time checks, purged splits, paired evaluation, train-only calibration and recoverable evaluation cohorts.
+- Optional `kronos-dukascopy` connector and the `kronos-research` multi-timeframe study runner.
+- Web UI workspaces for QDM historical data, managed GPU fine-tuning, forecast receipts and read-only research reports.
+- Contributing guide, code of conduct, security policy, issue forms, pull request template, `CITATION.cff`, a documentation index and a migration guide from upstream.
+- `docs/time-embedding-coverage.md`: which hour, minute and weekday embedding rows of Kronos-small and Kronos-base look trained (first reported in the fork hexonal/Kronos).
+- The kronos-next mark, a letter K built from price bars, with a small-size cut, one-colour versions, README hero images, a social preview card and usage notes in `assets/brand/`.
+- `kronos_ops.forecast_chunks.forecast_in_chunks` draws any number of sample paths for one series in several calls under the request bounds; chunk seeds derive from the request seed and are recorded (ideas from the forks zhizhixia/Kronos-Decision and posbright/Kronos). `python -m examples.prediction_example --samples 100` uses it.
+- `kronos_ops.forecast_checks`: a repair report (sampled bars that were not valid candles, by reason, and prices at or below zero) and an agreement report with a `degenerate` flag; the web UI records both with each forecast (motivated by the fork Chen1303005809/Kronos).
+- Gzip storage for QDM ticks with an unchanged canonical identity, and a verified migration command for existing stores.
+- The web UI preselects the accelerator the machine has: CUDA, then MPS, then CPU (upstream #384).
+- A Rust inference engine in `rust/`: the `kronos-engine` crate on libtorch through `tch` and the `kronos-rs` command, reproducing `KronosPredictor.forecast` for one series on the pinned checkpoints, with a parity harness against the Python engine. It is not built in CI yet.
+- `scripts/bench_forecast.py`: a forecast latency benchmark that runs offline on cached checkpoints or with randomly initialised models.
+
+### Changed
+
+- The distribution is named `kronos-next`; the import packages `model`, `kronos_ops` and `finetune_csv` are unchanged.
+- `predict` and `predict_batch` average the sample paths after repairing each one, so the returned high and low enclose open and close and volume is not negative (upstream #130).
+- A history longer than `max_context` is cut to its last `max_context` rows before normalisation and tokenisation, so rows the model never sees no longer move the forecast (upstream #229).
+- The shipped CSV fine-tuning default `lookback_window` is 463, down from 512, so that `lookback_window + predict_window + 1` fits the 512-bar context.
+- Both tokenizer trainers pass the configured AdamW betas (0.9 and 0.95 by default) instead of PyTorch's defaults. This changes tokenizer retraining (documented in the fork ian-p-johnson/rusty_kronos).
+- Fine-tuning entry points require CUDA and fail instead of falling back to CPU.
+- The single-file CSV trainer gives validation and test windows up to `lookback_window` rows from before the split boundary as context; those rows are excluded from the loss. Validation numbers are not comparable with earlier runs, and a run started before this change cannot be resumed after it. The dataset argument `boundary_context=False` keeps the old split (idea from the fork UnicornLee/Kronos).
+- Checkpoints are loaded with `strict=True` at every call site, so a checkpoint that does not fit the model class fails to load.
+- Breaking: Qlib dataset and prediction files are data-only NumPy `.npz` archives instead of pickle; old `.pkl` files are refused, and the opt-in `python -m finetune.convert_legacy_dataset` converts files you created yourself (upstream #216, #377).
+- Tokenizer gradient accumulation under DDP all-reduces once per optimizer step instead of once per micro-batch (idea from the fork ian-p-johnson/rusty_kronos).
+- Cached decoding is faster with bit-identical results: rotary tables are built once per length range instead of every step, and a single decoding query skips the all-visible attention mask. In the maintainers' measurement a Kronos-small forecast with `use_cache=True` went from 1.82 s to 1.18 s on an RTX 4090 and from 6.08 s to 4.54 s on six CPU threads.
+- Multi-GPU process groups are created with a two-hour collective timeout instead of PyTorch's ten minutes for NCCL; `KRONOS_DDP_TIMEOUT_MINUTES` sets another value.
+- `webui/start.sh` no longer installs packages; it names the install command and stops.
+- The stock-specific AKShare, stock GUI and stock backtest scripts are removed; `examples/` holds local XAUUSD examples.
+- The README is rewritten for new users; the maintainers' research records and detailed references moved to `docs/`.
+- Documentation is maintained in English only; the Chinese translation of the CSV fine-tuning guide (`finetune_csv/README_CN.md`) is removed.
+
+### Fixed
+
+- Inference runs in eval mode and restores each submodule's previous mode afterwards (upstream #415, #55).
+- Top-k and top-p both apply when both are set, `None` disables a filter, and filtering no longer modifies the caller's logits (upstream #262, #431, #351, #238, #244).
+- Dependency-layer cross-attention is causal in eval mode as well as training mode (upstream #199).
+- A single query in `decode_s2` takes the rotary positions of the key suffix (upstream #423).
+- `key_padding_mask` is converted to the allow-mask that scaled dot-product attention expects (upstream #427).
+- The BSQ quantizer computes token indices before scaling, returns the right number of gradients and defines `avg_prob` on every path (upstream #295).
+- The rotary cos/sin cache is rebuilt after the model moves to another device (upstream #410).
+- CSV fine-tuning normalises each window with lookback statistics only, so targets no longer leak into the inputs (upstream #84, #227, #228).
+- The Qlib backtest signal uses de-normalised returns over the forecast horizon (upstream #28, #85).
+- Malformed forecast requests raise `ValueError` before inference (upstream #31, #153).
+- An existing `amount` column is kept when `volume` is missing (upstream #229).
+- `comet_ml` is imported only when Comet logging is enabled (upstream #390).
+- A checkpoint whose `config.json` is not found (a folder without it, a Hub id that was never downloaded, the other class's checkpoint) raises `FileNotFoundError` naming it, instead of "missing 16 required positional arguments" (upstream #11, #17, #47, #62, #103, #113, #122, #123, #146, #164, #165, #180, #195, #240).
+- `calc_time_stamps` accepts a `DatetimeIndex` (upstream #412, #431).
+- Importing `model.kronos` no longer appends `"../"` to `sys.path` (upstream #245).
+- Qlib preprocessing takes one instrument at a time instead of building a dense matrix of the whole universe (upstream #161, #361).
+- The Qlib backtest raises a clear error when the test split holds no complete window (upstream #107, #158).
+- The CSV trainer's automatic tokenizer path follows `base_save_path` and `tokenizer_save_name` (upstream #413).
+- CSV configs are refused when `lookback_window + predict_window + 1` exceeds `max_context` (following the fork meshkini/Kronos, upstream #358).
+- "Total Training Time" counts from the start of training (upstream #402), and the model-size label no longer prints `1000.0K` (upstream #430).
+- A failed multi-GPU sequential run exits instead of waiting at a barrier (reported in the fork promax-mafker/Kronos).
+- Web UI future bars skip weekdays and times of day at which the loaded series never trades (upstream #80, #342).
+- The rotary cache hands each caller the table of its own length, so concurrent forecasts of different lengths no longer read each other's table (reported in the forks mybasket-jack/Kronos and kisalayk-source/Kronos).
+- A predictor and a tokenizer with different token widths, or a released pair that does not belong together (for example Kronos-small with Tokenizer-2k), are refused where they are loaded.
+- A `--config` save location reaches the derived Qlib checkpoint paths (upstream #225).
+- The Qlib tokenizer trainer logs the batch that one optimizer step sees.
+- The web UI passes at most `max_context` context rows to the model and says so (upstream #229), never shows a forecast under another dataset, and announces its busy state to screen readers.
+- The web UI launcher exits with status 1 when it cannot start.
+
+### Security
+
+- The web UI binds to `127.0.0.1` with Flask debug mode off, enables CORS only for configured origins and keeps file access inside its data directory (upstream #378). It still has no authentication.
+- Exact-resume state and ONNX export load PyTorch state with `weights_only=True`.
+- filelock is raised from 4.2.4 to 4.3.0, which clears the 30 advisories published on 2026-12-04.
+- The web UI loads Kronos-small and Tokenizer-base at the full Hub revisions recorded in `evidence/checkpoint-manifest.json` (idea from the fork Avantageux/Kronos).

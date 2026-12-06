@@ -1,0 +1,22 @@
+//! Inference engine for the Kronos financial time-series foundation model, on libtorch through `tch`.
+//!
+//! The Python package of this repository (`model/kronos.py`, `model/module.py`) is the reference:
+//! every function here names the Python function it reproduces, and the parity tests in
+//! `tests/parity.rs` compare both on the released checkpoints.
+//!
+//! Scope of this increment: one series, eval mode, no KV cache, no timeframe conditioning.
+
+pub mod calendar;
+pub mod checkpoint;
+pub mod error;
+pub mod forecast;
+pub mod nn;
+pub mod predictor;
+pub mod sampling;
+pub mod tokenizer;
+
+pub use error::{Error, Result};
+pub use forecast::{Engine, ForecastOutput, ForecastRequest, Normalization, Series};
+pub use predictor::Kronos;
+pub use sampling::{FixedUniforms, SamplingParams, SplitMix64, UniformSource};
+pub use tokenizer::KronosTokenizer;

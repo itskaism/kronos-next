@@ -1,6 +1,5 @@
 import os
 import sys
-import json
 import time
 from time import gmtime, strftime
 import torch.distributed as dist
@@ -9,21 +8,25 @@ from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler
 from torch.nn.parallel import DistributedDataParallel as DDP
 
-import comet_ml
 
 # Ensure project root is in path
 sys.path.append('../')
-from config import Config
-from dataset import QlibDataset
+from finetune.config import Config
+from finetune.dataset import QlibDataset
 from model.kronos import KronosTokenizer, Kronos
+from kronos_ops.checkpoint_pairing import published_pair_problem, require_pair
 # Import shared utilities
-from utils.training_utils import (
+from finetune.utils.training_utils import (
     setup_ddp,
     cleanup_ddp,
     set_seed,
     get_model_size,
-    format_time
+    format_time,
+    ValidationSampler,
+    validation_mean,
 )
+from finetune.utils.exact_resume import ExactResume, qlib_cli_config
+from finetune.utils.adapters import inject_adapters, export_inference
 
 
 def create_dataloaders(config: dict, rank: int, world_size: int):
@@ -39,20 +42,25 @@ def create_dataloaders(config: dict, rank: int, world_size: int):
         tuple: (train_loader, val_loader, train_dataset, valid_dataset).
     """
     print(f"[Rank {rank}] Creating distributed dataloaders...")
-    train_dataset = QlibDataset('train')
-    valid_dataset = QlibDataset('val')
+    train_dataset = QlibDataset('train', config)
+    valid_dataset = QlibDataset('val', config)
     print(f"[Rank {rank}] Train dataset size: {len(train_dataset)}, Validation dataset size: {len(valid_dataset)}")
 
-    train_sampler = DistributedSampler(train_dataset, num_replicas=world_size, rank=rank, shuffle=True)
-    val_sampler = DistributedSampler(valid_dataset, num_replicas=world_size, rank=rank, shuffle=False)
+    train_sampler = DistributedSampler(train_dataset, num_replicas=world_size, rank=rank, shuffle=True,
+                                       seed=config['seed'], drop_last=True)
+    val_sampler = ValidationSampler(valid_dataset, num_replicas=world_size, rank=rank)
 
     train_loader = DataLoader(
         train_dataset, batch_size=config['batch_size'], sampler=train_sampler,
-        num_workers=config.get('num_workers', 2), pin_memory=True, drop_last=True
+        num_workers=config.get('num_workers', 2), pin_memory=True, drop_last=True,
+        generator=torch.Generator().manual_seed(config['seed']),
+        persistent_workers=config.get('persistent_workers', False) and config.get('num_workers', 2) > 0,
     )
     val_loader = DataLoader(
         valid_dataset, batch_size=config['batch_size'], sampler=val_sampler,
-        num_workers=config.get('num_workers', 2), pin_memory=True, drop_last=False
+        num_workers=config.get('num_workers', 2), pin_memory=True, drop_last=False,
+        generator=torch.Generator().manual_seed(config['seed'] + 1),
+        persistent_workers=config.get('persistent_workers', False) and config.get('num_workers', 2) > 0,
     )
     return train_loader, val_loader, train_dataset, valid_dataset
 
@@ -69,7 +77,7 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
     train_loader, val_loader, train_dataset, valid_dataset = create_dataloaders(config, rank, world_size)
 
     optimizer = torch.optim.AdamW(
-        model.parameters(),
+        (p for p in model.parameters() if p.requires_grad),
         lr=config['predictor_learning_rate'],
         betas=(config['adam_beta1'], config['adam_beta2']),
         weight_decay=config['adam_weight_decay']
@@ -80,21 +88,26 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
         pct_start=0.03, div_factor=10
     )
 
-    best_val_loss = float('inf')
+    recovery = ExactResume(model, optimizer, scheduler, config, (train_dataset, valid_dataset),
+                           save_dir, steps_per_epoch=len(train_loader), rank=rank, world_size=world_size,
+                           tokenizer=tokenizer, best_dir=os.path.join(save_dir, 'checkpoints', 'best_model'),
+                           training_stage='predictor')
+    best_val_loss = recovery.best
     dt_result = {}
-    batch_idx_global = 0
+    batch_idx_global = recovery.step
 
-    for epoch_idx in range(config['epochs']):
+    for epoch_idx in range(recovery.epoch, config['epochs']):
         epoch_start_time = time.time()
         model.train()
         train_loader.sampler.set_epoch(epoch_idx)
 
-        train_dataset.set_epoch_seed(epoch_idx * 10000 + rank)
+        train_dataset.set_epoch_seed(epoch_idx * 10000)
         valid_dataset.set_epoch_seed(0)
 
-        for i, (batch_x, batch_x_stamp) in enumerate(train_loader):
+        for i, (batch_x, batch_x_stamp, loss_exclude) in recovery.batches(train_loader, epoch_idx):
             batch_x = batch_x.to(device, non_blocking=True)
             batch_x_stamp = batch_x_stamp.to(device, non_blocking=True)
+            loss_exclude = loss_exclude.to(device, non_blocking=True)
 
             # Tokenize input data on-the-fly
             with torch.no_grad():
@@ -106,7 +119,10 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
 
             # Forward pass and loss calculation
             logits = model(token_in[0], token_in[1], batch_x_stamp[:, :-1, :])
-            loss, s1_loss, s2_loss = model.module.head.compute_loss(logits[0], logits[1], token_out[0], token_out[1])
+            loss, s1_loss, s2_loss = model.module.head.compute_loss(
+                logits[0], logits[1], token_out[0], token_out[1],
+                padding_mask=loss_exclude[:, 1:],
+            )
 
             # Backward pass and optimization
             optimizer.zero_grad()
@@ -130,33 +146,43 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
                 logger.log_metric('predictor_learning_rate', lr, step=batch_idx_global)
 
             batch_idx_global += 1
+            if recovery.boundary(epoch_idx, i + 1, batch_idx_global, best_val_loss):
+                return {'best_val_loss': None if best_val_loss == float('inf') else best_val_loss,
+                        'stopped': True, 'optimizer_steps': batch_idx_global}
 
         # --- Validation Loop ---
         model.eval()
         tot_val_loss_sum_rank = 0.0
-        val_batches_processed_rank = 0
+        val_targets_processed_rank = 0
         with torch.no_grad():
-            for batch_x, batch_x_stamp in val_loader:
+            for batch_x, batch_x_stamp, loss_exclude in val_loader:
                 batch_x = batch_x.to(device, non_blocking=True)
                 batch_x_stamp = batch_x_stamp.to(device, non_blocking=True)
+                loss_exclude = loss_exclude.to(device, non_blocking=True)
 
                 token_seq_0, token_seq_1 = tokenizer.encode(batch_x, half=True)
                 token_in = [token_seq_0[:, :-1], token_seq_1[:, :-1]]
                 token_out = [token_seq_0[:, 1:], token_seq_1[:, 1:]]
 
                 logits = model(token_in[0], token_in[1], batch_x_stamp[:, :-1, :])
-                val_loss, _, _ = model.module.head.compute_loss(logits[0], logits[1], token_out[0], token_out[1])
-
-                tot_val_loss_sum_rank += val_loss.item()
-                val_batches_processed_rank += 1
+                owned_targets = (~loss_exclude[:, 1:]).sum().item()
+                # Padding ranks still execute the DDP forward collective.
+                if owned_targets == 0:
+                    continue
+                val_loss, _, _ = model.module.head.compute_loss(
+                    logits[0], logits[1], token_out[0], token_out[1],
+                    padding_mask=loss_exclude[:, 1:],
+                )
+                tot_val_loss_sum_rank += val_loss.item() * owned_targets
+                val_targets_processed_rank += owned_targets
 
         # Reduce validation metrics
         val_loss_sum_tensor = torch.tensor(tot_val_loss_sum_rank, device=device)
-        val_batches_tensor = torch.tensor(val_batches_processed_rank, device=device)
+        val_targets_tensor = torch.tensor(val_targets_processed_rank, device=device)
         dist.all_reduce(val_loss_sum_tensor, op=dist.ReduceOp.SUM)
-        dist.all_reduce(val_batches_tensor, op=dist.ReduceOp.SUM)
+        dist.all_reduce(val_targets_tensor, op=dist.ReduceOp.SUM)
 
-        avg_val_loss = val_loss_sum_tensor.item() / val_batches_tensor.item() if val_batches_tensor.item() > 0 else 0
+        avg_val_loss = validation_mean(val_loss_sum_tensor.item(), val_targets_tensor.item())
 
         # --- End of Epoch Summary & Checkpointing (Master Process Only) ---
         if rank == 0:
@@ -170,10 +196,15 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
             if avg_val_loss < best_val_loss:
                 best_val_loss = avg_val_loss
                 save_path = f"{save_dir}/checkpoints/best_model"
-                model.module.save_pretrained(save_path)
+                export_inference(model, save_path)
                 print(f"Best model saved to {save_path} (Val Loss: {best_val_loss:.4f})")
 
         dist.barrier()
+        # Synchronize checkpoint-selection state as well as model/optimizer state.
+        best = torch.tensor(best_val_loss, dtype=torch.float64, device=device)
+        dist.broadcast(best, src=0)
+        best_val_loss = best.item()
+        recovery.boundary(epoch_idx + 1, 0, batch_idx_global, best_val_loss, epoch_end=True)
 
     dt_result['best_val_loss'] = best_val_loss
     return dt_result
@@ -197,6 +228,8 @@ def main(config: dict):
             'world_size': world_size,
         }
         if config['use_comet']:
+            import comet_ml
+
             comet_logger = comet_ml.Experiment(
                 api_key=config['comet_config']['api_key'],
                 project_name=config['comet_config']['project_name'],
@@ -210,11 +243,19 @@ def main(config: dict):
     dist.barrier()
 
     # Model Initialization
-    tokenizer = KronosTokenizer.from_pretrained(config['finetuned_tokenizer_path'])
+    tokenizer = KronosTokenizer.from_pretrained(config['finetuned_tokenizer_path'], strict=True)
     tokenizer.eval().to(device)
 
-    model = Kronos.from_pretrained(config['pretrained_predictor_path'])
+    model = Kronos.from_pretrained(config['pretrained_predictor_path'], strict=True)
     model.to(device)
+    # The fine-tuned tokenizer is a local directory, so the released names are compared on the
+    # pretrained pair the configuration starts from.
+    problem = published_pair_problem(config['pretrained_predictor_path'], config.get('pretrained_tokenizer_path'))
+    if problem:
+        raise ValueError(problem)
+    require_pair(model, tokenizer, model_source=config['pretrained_predictor_path'],
+                 tokenizer_source=config['finetuned_tokenizer_path'])
+    inject_adapters(model, config)
     model = DDP(model, device_ids=[local_rank], find_unused_parameters=False)
 
     if rank == 0:
@@ -227,8 +268,13 @@ def main(config: dict):
 
     if rank == 0:
         master_summary['final_result'] = dt_result
+        from kronos_ops.local_io import serialize_json_strict
+
+        summary_json = serialize_json_strict(
+            master_summary, label='training summary', indent=4
+        )
         with open(os.path.join(save_dir, 'summary.json'), 'w') as f:
-            json.dump(master_summary, f, indent=4)
+            f.write(summary_json)
         print('Training finished. Summary file saved.')
         if comet_logger: comet_logger.end()
 
@@ -240,5 +286,4 @@ if __name__ == '__main__':
     if "WORLD_SIZE" not in os.environ:
         raise RuntimeError("This script must be launched with `torchrun`.")
 
-    config_instance = Config()
-    main(config_instance.__dict__)
+    main(qlib_cli_config(Config()))

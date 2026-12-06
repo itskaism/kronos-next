@@ -1,0 +1,16 @@
+[package]
+name = "kronos-cli"
+description = "Command-line forecast and benchmark for kronos-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "kronos-rs"
+path = "src/main.rs"
+
+[dependencies]
+kronos-engine = { path = "../kronos-engine" }
+tch.workspace = true

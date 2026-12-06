@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>XAUUSD training | Kronos</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='research.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='training.css') }}">
+    <script defer src="{{ url_for('static', filename='training.js') }}"></script>
+</head>
+<body class="training-workspace">
+    <a class="skip-link" href="#training-main">Skip to training workspace</a>
+    <div class="container">
+        <header class="header">
+            <nav aria-label="Main navigation"><a href="/">Forecast workspace</a><a href="/research">Research reports</a><a href="/data">Historical data</a><span aria-current="page">Training</span></nav>
+            <h1>One XAUUSD model, multiple timeframes</h1>
+            <p>Fine-tune shared pretrained weights on OHLC windows with a learned timeframe identity, then compare each timeframe against the untouched baseline.</p>
+        </header>
+        <main id="training-main" tabindex="-1">
+            <section class="panel" aria-labelledby="configuration-heading">
+                <div class="section-heading"><h2 id="configuration-heading">Training configuration</h2><button id="training-refresh" class="secondary" type="button">Refresh status</button></div>
+                <p id="training-status" class="notice" role="status" aria-live="polite" aria-atomic="true">Loading checkpoints, CUDA availability and datasets…</p>
+                <p id="training-error" class="notice error" role="alert" hidden></p>
+                <p>This is <strong>pretrained fine-tuning, not training from scratch</strong>. One job trains one shared predictor and a timeframe embedding. LoRA uses one shared adapter, not an adapter per timeframe. The tokenizer stays frozen. CUDA only; no CPU fallback, automatic promotion or trading.</p>
+                <ul id="training-reasons" class="readiness-list"></ul>
+                <form id="training-form" aria-describedby="training-split-help">
+                    <fieldset id="training-fields" disabled>
+                        <legend>Dataset and chronological split</legend>
+                        <label for="training-dataset">Published source</label><select id="training-dataset" required aria-describedby="training-dataset-error training-dataset-info"><option value="">Loading datasets…</option></select>
+                        <fieldset aria-describedby="training-timeframes-help">
+                            <legend>Timeframes in this shared model</legend>
+                            <div id="training-timeframes" class="timeframe-choices"></div>
+                            <button id="training-select-all" class="secondary" type="button">Select all nine</button>
+                            <p id="training-timeframes-help" class="muted">All nine are selected by default. Choose at least one. Each training window belongs to one timeframe; this is not simultaneous cross-timeframe attention.</p>
+                            <p id="training-timeframes-error" class="notice error" role="alert" hidden>Select at least one timeframe.</p>
+                        </fieldset>
+                        <p id="training-dataset-error" class="notice error" role="alert" hidden></p>
+                        <p id="training-dataset-info" class="muted">Dataset coverage and readiness are loading.</p>
+                        <p id="training-split-help" class="muted">UTC cutoffs: training, then validation, then held-out testing. Test targets are excluded from fit files. Intraday bars require complete constituents; daily, ISO-week and calendar-month bars aggregate observed source bars without filling gaps. Coverage exclusions are recorded per timeframe.</p>
+                        <div class="training-grid three-columns">
+                            <div><label for="training-train-end">Train through (UTC)</label><input id="training-train-end" type="datetime-local" step="1" required></div>
+                            <div><label for="training-validation-end">Validation through (UTC)</label><input id="training-validation-end" type="datetime-local" step="1" required></div>
+                            <div><label for="training-test-end">Test through (UTC)</label><input id="training-test-end" type="datetime-local" step="1" required></div>
+                        </div>
+                        <h3>Predictor settings</h3>
+                        <div class="training-grid three-columns">
+                            <div><label for="training-mode">Fine-tuning mode</label><select id="training-mode" required></select></div>
+                            <div><label for="training-epochs">Epochs</label><input id="training-epochs" type="number" step="1" required inputmode="numeric"></div>
+                            <div><label for="training-batch-size">Batch size</label><input id="training-batch-size" type="number" step="1" required inputmode="numeric"></div>
+                            <div><label for="training-lookback">Maximum context (bars)</label><input id="training-lookback" type="number" step="1" required inputmode="numeric" aria-describedby="training-context-help"></div>
+                            <div><label for="training-horizon">Horizon (observed bars)</label><input id="training-horizon" type="number" step="1" required inputmode="numeric" aria-describedby="training-context-help"></div>
+                            <div><label for="training-seed">Seed</label><input id="training-seed" type="number" step="1" required inputmode="numeric"></div>
+                        </div>
+                        <p id="training-context-help" class="muted">Context is a maximum: MN1 uses up to 12 bars, W1 up to 52, and other timeframes use the requested maximum. Effective values are frozen in each timeframe manifest. The horizon is the same number of observed bars for every timeframe, not the same elapsed duration.</p>
+                        <h3>Training and validation budgets</h3>
+                        <div class="training-grid">
+                            <div><label for="training-windows-per-timeframe">Maximum training windows / timeframe / epoch</label><input id="training-windows-per-timeframe" type="number" step="1" required inputmode="numeric" aria-describedby="training-sampling-help"></div>
+                            <div><label for="training-max-replays-per-window">Maximum draws per unique window / epoch</label><input id="training-max-replays-per-window" type="number" step="1" required inputmode="numeric" aria-describedby="training-sampling-help"></div>
+                            <div><label for="training-validation-windows-per-timeframe">Maximum validation CE windows / timeframe</label><input id="training-validation-windows-per-timeframe" type="number" step="1" required inputmode="numeric" aria-describedby="training-validation-help"></div>
+                            <div><label for="training-validation-origins-per-timeframe">Maximum validation forecast origins / timeframe</label><input id="training-validation-origins-per-timeframe" type="number" step="1" required inputmode="numeric" aria-describedby="training-validation-help"></div>
+                        </div>
+                        <p id="training-sampling-help" class="muted">Training quota is a maximum, not a required draw count. A cap of 1 draws each unique window at most once per epoch. Scarce timeframes receive fewer draws; overlapping targets and repeated epochs are not independent evidence.</p>
+                        <p id="training-validation-help" class="muted">Validation budgets are independent of the training quota. CE uses deterministic non-overlapping target windows as a diagnostic. Checkpoint selection uses terminal-close forecasts at frozen validation origins, with eight sampled paths per origin, not CE or held-out test results.</p>
+                        <h3>Checkpoint selection and stopping</h3>
+                        <div class="training-grid">
+                            <div><label for="training-learning-rate">Peak learning rate</label><input id="training-learning-rate" type="number" step="any" required inputmode="decimal" aria-describedby="training-selection-help"></div>
+                            <div><label for="training-lr-schedule">Learning-rate schedule</label><select id="training-lr-schedule" required aria-describedby="training-schedule-help"><option value="onecycle">OneCycle: 3% warmup, cosine decay to the end</option><option value="constant">Constant: 3% warmup, then hold the peak</option></select></div>
+                            <div><label for="training-validation-interval-steps">Validate every N optimizer steps (0 = epoch end only)</label><input id="training-validation-interval-steps" type="number" step="1" required inputmode="numeric" aria-describedby="training-schedule-help"></div>
+                            <div><label for="training-trainable-layers">Trainable top transformer blocks (0 = full model)</label><input id="training-trainable-layers" type="number" step="1" required inputmode="numeric" aria-describedby="training-schedule-help"></div>
+                            <div><label for="training-early-stopping-patience">Early-stop patience (epochs; 0 disables)</label><input id="training-early-stopping-patience" type="number" step="1" required inputmode="numeric" aria-describedby="training-selection-help"></div>
+                            <div><label for="training-early-stopping-min-delta">Minimum normalized score improvement</label><input id="training-early-stopping-min-delta" type="number" step="any" required inputmode="decimal" aria-describedby="training-selection-help"></div>
+                            <div><label for="training-max-validation-regression">Maximum per-timeframe MAE regression (fraction)</label><input id="training-max-validation-regression" type="number" step="any" required inputmode="decimal" aria-describedby="training-selection-help"></div>
+                        </div>
+                        <p id="training-schedule-help" class="muted">On this RTX 4090, 72 optimizer steps at peak 0.00001 improved the macro score to 0.949 against untouched weights across two seeds, and longer runs drifted back toward 0.975 to 0.985; nothing has beaten last-close persistence yet. Mid-epoch validations can select a checkpoint; early-stop patience still counts completed epochs. Partial fine-tuning keeps the token embeddings and lower blocks frozen and applies to full mode only.</p>
+                        <p id="training-selection-help" class="muted">The learning rate is the schedule peak, not a constant rate. Selection scores each frozen validation origin against untouched pretrained weights and against last-close persistence. A checkpoint is eligible only when its macro score against pretrained is below 1 with a 95% bootstrap interval also below 1, and no scored timeframe shows a significant regression beyond the limit (0.05 means 5%). Timeframes with fewer than 32 origins are exploratory: reported, never enforced. Minimum improvement applies to the selected score. Patience counts completed epochs without an accepted improvement; stopping does not shorten the configured OneCycle horizon. No eligible candidate means no trained model is registered.</p>
+                        <h3>Optional held-out report</h3>
+                        <label class="report-choice" for="training-evaluate-test"><input id="training-evaluate-test" type="checkbox" aria-describedby="training-heldout-help">Run held-out comparison after checkpoint selection</label>
+                        <p id="training-heldout-help" class="muted">Off by default for development. This report never selects a checkpoint. A validation-accepted model can be registered without it; “not run” is not an error.</p>
+                        <div class="training-grid">
+                            <div><label for="training-evaluation-origins-per-timeframe">Maximum held-out report origins / timeframe</label><input id="training-evaluation-origins-per-timeframe" type="number" step="1" required inputmode="numeric" aria-describedby="training-heldout-help"></div>
+                        </div>
+                        <p class="notice">Monthly history has sparse evidence. Inspect unique-window, replay and forecast-origin counts before interpreting MN1 results. More forecast paths do not create more history. The 2026 holdout has already been used in prior studies: report it only, never tune from it or claim fresh generalization.</p>
+                        <p class="muted">OHLC only. Missing volume and amount remain zero sentinels, not observations. One managed job runs at a time; source identities, splits and sampling limits stay fixed on resume. These settings apply only to a new job.</p>
+                        <button id="training-start" type="submit" disabled>Start shared-model CUDA fine-tuning</button>
+                    </fieldset>
+                </form>
+            </section>
+            <section class="panel" aria-labelledby="training-job-heading">
+                <div class="section-heading"><h2 id="training-job-heading">Latest training job</h2><div class="training-actions"><button id="training-cancel" class="secondary" type="button" hidden disabled>Pause at checkpoint</button><button id="training-resume" type="button" hidden disabled>Resume exact checkpoint</button></div></div>
+                <p id="training-job-empty" class="muted">Job history is loading.</p>
+                <div id="training-job" hidden>
+                    <p id="training-job-state" class="job-state"></p>
+                    <p id="training-job-error" class="notice error" hidden></p>
+                    <label id="training-progress-label" for="training-progress" hidden>Observed optimizer steps</label><progress id="training-progress" max="100" hidden></progress>
+                    <p id="training-progress-text" class="muted"></p>
+                    <dl class="training-facts">
+                        <div><dt>Observed epoch / configured epochs</dt><dd id="training-epoch"></dd></div><div><dt>Final/current optimizer step</dt><dd id="training-step"></dd></div>
+                        <div><dt>Training loss</dt><dd id="training-loss"></dd></div><div><dt id="training-validation-loss-label">Validation CE diagnostic</dt><dd id="training-validation-loss"></dd></div>
+                        <div><dt>Last observation (UTC)</dt><dd id="training-updated"></dd></div><div><dt>Checkpoint step</dt><dd id="training-checkpoint-step"></dd></div>
+                    </dl>
+                    <section aria-labelledby="training-selection-heading">
+                        <h3 id="training-selection-heading">Validation checkpoint selection</h3>
+                        <p id="training-selection-empty" class="muted">Validation selection is waiting for a job.</p>
+                        <div id="training-selection" hidden>
+                            <p id="training-selection-status" class="notice" role="status" aria-live="polite" aria-atomic="true"></p>
+                            <dl class="training-facts">
+                                <div><dt>Selected epoch</dt><dd id="training-selected-epoch"></dd></div>
+                                <div><dt>Selected optimizer step</dt><dd id="training-selected-step"></dd></div>
+                                <div><dt>Selected score vs pretrained</dt><dd id="training-selected-score"></dd></div>
+                                <div><dt>Selected score vs last-close</dt><dd id="training-selected-persistence"></dd></div>
+                                <div><dt>Completed epochs</dt><dd id="training-completed-epochs"></dd></div>
+                            </dl>
+                            <p class="muted">Lower is better; 1 means equal to the reference. Scores are macro means over timeframes with at least 32 frozen origins; intervals are paired bootstrap CI95. Beating last-close persistence is flagged separately and is not required for selection. CE is a separate diagnostic. A selected checkpoint can precede the final training epoch.</p>
+                            <p id="training-selection-metrics-label"></p>
+                            <div class="table-scroll" tabindex="0" role="region" aria-label="Validation terminal-close forecast metrics by timeframe"><table class="selection-table"><caption>Frozen validation origins, not held-out test results</caption><thead><tr><th scope="col">Timeframe</th><th scope="col">Candidate MAE</th><th scope="col">Pretrained MAE</th><th scope="col">Last-close MAE</th><th scope="col">Score vs pretrained (CI95)</th><th scope="col">Score vs last-close (CI95)</th><th scope="col">Origins / paths per origin</th><th scope="col">Evidence</th></tr></thead><tbody id="training-selection-rows"></tbody></table></div>
+                            <details><summary>Epoch selection history and rejected constraints</summary><div class="table-scroll" tabindex="0" role="region" aria-label="Validation selection history"><table class="selection-history-table"><caption>Initial candidate and completed epoch decisions</caption><thead><tr><th scope="col">Epoch</th><th scope="col">Eligible</th><th scope="col">Selection decision</th><th scope="col">Macro score vs pretrained (CI95)</th><th scope="col">Macro score vs last-close (CI95)</th><th scope="col">Validation CE</th><th scope="col">Rejected constraints</th><th scope="col">Warnings</th></tr></thead><tbody id="training-selection-history"></tbody></table></div></details>
+                            <details><summary>Validation cohort identity and full report</summary><dl id="training-selection-evidence" class="evidence"></dl></details>
+                        </div>
+                    </section>
+                    <section id="training-frame-data" hidden aria-labelledby="training-frame-data-heading">
+                        <h3 id="training-frame-data-heading">Prepared data by timeframe</h3>
+                        <p id="training-frame-data-summary" class="muted"></p>
+                        <div class="table-scroll" tabindex="0" role="region" aria-label="Per-timeframe data and observed validation losses"><table class="frame-data-table"><caption>Frozen contexts, split counts and sampled windows</caption><thead><tr><th scope="col">Timeframe</th><th scope="col">Observed bars</th><th scope="col">Train / validation / test</th><th scope="col">Context / horizon</th><th scope="col">Train unique / replay per epoch</th><th scope="col">Validation sampled windows</th><th id="training-frame-loss-label" scope="col">Validation loss</th></tr></thead><tbody id="training-frame-data-rows"></tbody></table></div>
+                        <details><summary>Unique windows, replay and coverage diagnostics</summary><dl id="training-frame-sampling" class="evidence"></dl></details>
+                    </section>
+                    <p class="muted">Pause requests are cooperative: the worker stops at a safe checkpoint boundary. A queued job may be cancelled before it starts. A partial checkpoint is not a completed trained model.</p>
+                    <details><summary>Immutable job settings and provenance</summary><dl id="training-provenance" class="evidence"></dl></details>
+                </div>
+                <p class="muted">Status refreshes while a managed job is active. Hidden tabs pause polling; a connection failure stops polling until you refresh. No estimated completion time is invented.</p>
+            </section>
+            <section class="panel" aria-labelledby="training-results-heading">
+                <h2 id="training-results-heading">Held-out report and registered models</h2>
+                <p id="training-evaluation-empty" class="muted">Held-out report status is loading.</p>
+                <div id="training-evaluation" hidden>
+                    <p id="training-evaluation-summary"></p>
+                    <div id="training-timeframe-results"></div>
+                    <p class="muted">Metrics use the mean forecast at identical held-out origins, not individual sampled paths. Negative MAE change means lower error, not trading profitability. These are bounded samples, not exhaustive coverage. No model is promoted automatically, including when fine-tuning performs worse.</p>
+                    <details><summary>Evaluation identity</summary><dl id="training-evaluation-identity" class="evidence"></dl></details>
+                </div>
+                <h3>Registered trained models</h3>
+                <p id="training-models-empty" class="muted">Registered models are loading.</p>
+                <ul id="training-models" class="trained-models"></ul>
+                <p class="muted">Each entry is one shared model. Choose a timeframe dataset, then “Use trained model” to select it in the forecast workspace. This does not load data or weights, run inference or start training. Historical single-timeframe models remain available.</p>
+            </section>
+            <noscript><section class="panel"><h2>JavaScript is required to manage training</h2><p>No training has been started by this page. Read the <a href="/api/training/status">training status API</a> for configuration and job state.</p></section></noscript>
+        </main>
+    </div>
+</body>
+</html>

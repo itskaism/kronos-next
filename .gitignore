@@ -21,6 +21,9 @@ wheels/
 *.egg
 MANIFEST
 
+# Optional pinned Node provider runtime; never vendor installed dependencies.
+node_modules/
+
 # Jupyter Notebook
 .ipynb_checkpoints
 
@@ -59,8 +62,16 @@ Desktop.ini
 *.log
 logs/
 
+# Generated outputs / local experiment artifacts
+outputs/
+webui/prediction_results/
+finetune_csv/finetuned/
+finetune_csv/logs/
+
 # Environment
 .env
+.env.*
+!.env.example
 .venv
 env/
 venv/
@@ -68,9 +79,36 @@ ENV/
 env.bak/
 venv.bak/
 
+# Credentials and keys.
+# The CI hygiene test (tests/test_repo_hygiene.py) already fails the build if
+# any of these get tracked, but that fires only AFTER `git add` -- by which
+# point the secret is in the index and, once committed, in history forever.
+# Ignoring them here stops the mistake happening at all rather than reporting
+# it afterwards.
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+*.ppk
+credentials/
+secrets/
+.netrc
+.pgpass
+*service-account*.json
+*credentials*.json
+
 # Temporary files
 *.tmp
 *.temp
 temp/
 tmp/
 .python-version
+
+# Rust build output
+rust/target/

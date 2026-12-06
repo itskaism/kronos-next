@@ -1,0 +1,41 @@
+/* Design read: inherit the research workspace's Segoe UI, purple identity and
+   white panels. ENERGY 1 / RHYTHM 2 / MOTION 1. Acquisition is the focal action;
+   job observations sit alongside it, with published coverage below. No motion. */
+.qdm-workspace .qdm-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
+.qdm-workspace .qdm-columns .panel { margin-bottom: 24px; }
+.qdm-workspace .qdm-columns > *, .qdm-workspace .qdm-facts > * { min-width: 0; }
+.qdm-workspace p, .qdm-workspace dd, .qdm-workspace li, .qdm-workspace a { overflow-wrap: anywhere; }
+.qdm-workspace .qdm-secondary { color: #503397; background: #fff; border-color: #503397; }
+.qdm-workspace .qdm-secondary:hover { background: #eef0fa; }
+.qdm-workspace button:disabled, .qdm-workspace input:disabled { cursor: not-allowed; color: #535e70; background: #edf0f5; border-color: #798598; }
+.qdm-workspace input[type='number'] { display: block; width: 100%; max-width: 12rem; min-height: 44px; padding: 9px 12px; font: inherit; color: #283241; background: #fff; border: 1px solid #798598; border-radius: 8px; }
+.qdm-workspace input[type='number']:disabled { color: #535e70; background: #edf0f5; }
+.qdm-workspace .qdm-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+.qdm-workspace .qdm-actions button { flex: 1 1 180px; white-space: normal; }
+.qdm-workspace .qdm-action-help { margin-top: 16px; }
+.qdm-workspace .qdm-state { font-weight: 600; color: #503397; border-bottom: 1px solid #dce1e9; padding-bottom: 12px; }
+.qdm-workspace .qdm-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; margin: 20px 0; }
+.qdm-workspace .qdm-facts dt { color: #526074; }
+.qdm-workspace .qdm-facts dd { margin: 4px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.qdm-workspace .qdm-dataset-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.qdm-workspace progress { display: block; width: 100%; height: 16px; margin: 8px 0; accent-color: #503397; }
+.qdm-workspace .qdm-forecast-link { display: inline-flex; align-items: center; min-height: 44px; padding: 9px 12px; border: 1px solid #503397; border-radius: 8px; font-weight: 600; }
+.qdm-workspace #qdm-quality-notes { padding-left: 22px; }
+.qdm-workspace #qdm-quality-notes li + li { margin-top: 8px; }
+.qdm-workspace #qdm-timeframe { margin-bottom: 12px; }
+.qdm-workspace .qdm-preview-heading { margin-top: 20px; }
+.qdm-workspace #qdm-ticks-table table { min-width: 620px; font-variant-numeric: tabular-nums; }
+.qdm-workspace #qdm-ticks-table td:first-child { white-space: nowrap; }
+.qdm-workspace .qdm-confirm-label { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; cursor: pointer; }
+.qdm-workspace .qdm-confirm-label input { margin-top: 4px; }
+@media (max-width: 900px) {
+    .qdm-workspace .qdm-columns { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .qdm-workspace .qdm-dataset-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) {
+    .qdm-workspace .qdm-facts { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+    .qdm-workspace .qdm-actions { flex-direction: column; }
+    .qdm-workspace .qdm-actions button { flex: auto; width: 100%; }
+    .qdm-workspace input[type='number'] { max-width: none; }
+    .qdm-workspace .qdm-forecast-link { justify-content: center; }
+}

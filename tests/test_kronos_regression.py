@@ -1,140 +1,155 @@
-import random
-from pathlib import Path
+"""Pinned-checkpoint equation parity on invented data, never a market-quality gate."""
+
+import math
 
 import numpy as np
-import pandas as pd
 import pytest
 import torch
-from tqdm import tqdm
 
-from model import Kronos, KronosPredictor, KronosTokenizer
+from model import KronosPredictor
+from tests.checkpoint_targets import load_verified_checkpoint_models
+from tests.data import checkpoint_reference as reference
+from tests.data.synthetic_financial import FEATURE_NAMES, synthetic_bars
 
-TEST_DATA_ROOT = Path(__file__).parent / "data"
-INPUT_DATA_PATH = TEST_DATA_ROOT / "regression_input.csv"
+pytestmark = pytest.mark.checkpoint
 
-# Regression test configuration
-OUTPUT_DATA_DIR = TEST_DATA_ROOT
-TEST_CTX_LEN = [512, 256]
-PRED_LEN = 8
-REL_TOLERANCE = 1e-5
-FEATURE_NAMES = ["open", "high", "low", "close", "volume", "amount"]
-
-# MSE regression test configuration
-MSE_SAMPLE_SIZE = 4
-MSE_CTX_LEN = [512, 256]
-MSE_EXPECTED = [0.008979, 0.003741]
-MSE_PRED_LEN = 30
-MSE_TOLERANCE = 0.000001
-MSE_FEATURE_NAMES = ["open", "high", "low", "close"]
-
-MODEL_REVISION = "901c26c1332695a2a8f243eb2f37243a37bea320"
-TOKENIZER_REVISION = "0e0117387f39004a9016484a186a908917e22426"
-MAX_CTX_LEN = 512
+MAX_CONTEXT = 512
 SEED = 123
-DEVICE = "cpu"
-
-def set_seed(seed: int) -> None:
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-    if torch.backends.cudnn.is_available():
-        torch.backends.cudnn.deterministic = True
-        torch.backends.cudnn.benchmark = False
 
 
-@pytest.mark.parametrize("context_len", TEST_CTX_LEN)
-def test_kronos_predictor_regression(context_len):
-    set_seed(SEED)
+@pytest.fixture(scope="module")
+def checkpoint_models():
+    models = load_verified_checkpoint_models()
+    for model in models.values():
+        model.cpu().eval()
+    return models
 
-    expected_output_path = OUTPUT_DATA_DIR / f"regression_output_{context_len}.csv"
-    df = pd.read_csv(INPUT_DATA_PATH, parse_dates=["timestamps"])
-    expected_df = pd.read_csv(expected_output_path, parse_dates=["timestamps"])
 
-    if df.shape[0] < context_len + len(expected_df):
-        raise ValueError("Example data does not contain enough rows for the regression test.")
+def _reference_inputs(models):
+    tokenizer, model = models["tokenizer"], models["checkpoint"]
+    return (tokenizer.state_dict(), tokenizer._hub_mixin_config,
+            model.state_dict(), model._hub_mixin_config)
 
-    context_df = df.iloc[:context_len].copy()
-    context_features = context_df[FEATURE_NAMES].reset_index(drop=True)
-    x_timestamp = context_df["timestamps"].reset_index(drop=True)
-    future_timestamp = df["timestamps"].iloc[context_len:context_len + len(expected_df)].reset_index(drop=True)
-    expected = expected_df[FEATURE_NAMES].values.astype(np.float32)
 
-    tokenizer = KronosTokenizer.from_pretrained("NeoQuasar/Kronos-Tokenizer-base", revision=TOKENIZER_REVISION)
-    model = Kronos.from_pretrained("NeoQuasar/Kronos-small", revision=MODEL_REVISION)
-    tokenizer.eval()
-    model.eval()
-
-    predictor = KronosPredictor(model, tokenizer, device=DEVICE, max_context=MAX_CTX_LEN)
-
+@pytest.mark.parametrize("context_len", [256, 512])
+def test_checkpoint_tokenizer_and_logits_match_equation_reference(checkpoint_models, context_len):
+    """Check the stages independently so matching end prices cannot mask errors."""
+    tokenizer = checkpoint_models["tokenizer"]
+    model = checkpoint_models["checkpoint"]
+    tw, tc, mw, mc = _reference_inputs(checkpoint_models)
+    bars = synthetic_bars(context_len)
+    values = bars[FEATURE_NAMES].to_numpy(dtype=np.float32)
+    normalized = torch.from_numpy(np.clip((values - values.mean(axis=0)) /
+                                         (values.std(axis=0) + 1e-5), -5, 5))[None]
+    stamps = reference.time_features(bars["timestamps"])
     with torch.no_grad():
-        pred_df = predictor.predict(
-            df=context_features,
-            x_timestamp=x_timestamp,
-            y_timestamp=future_timestamp,
-            pred_len=expected.shape[0],
-            T=1.0,
-            top_k=1,
-            top_p=1.0,
-            verbose=False,
-            sample_count=1,
-        )
+        expected_pre, expected_post = reference.encode(tw, tc, normalized)
+        actual_pre, actual_post = tokenizer.encode(normalized, half=True)
+        torch.testing.assert_close(actual_pre, expected_pre, rtol=0, atol=0)
+        torch.testing.assert_close(actual_post, expected_post, rtol=0, atol=0)
+        expected_decoded = reference.decode(tw, tc, expected_pre, expected_post)
+        actual_decoded = tokenizer.decode([expected_pre, expected_post], half=True)
+        torch.testing.assert_close(actual_decoded, expected_decoded, rtol=1e-5, atol=1e-5)
+        expected_logits, expected_context = reference.decode_s1(mw, mc, expected_pre, expected_post, stamps)
+        actual_logits, actual_context = model.decode_s1(expected_pre, expected_post, stamps)
+        torch.testing.assert_close(actual_context, expected_context, rtol=1e-5, atol=1e-5)
+        torch.testing.assert_close(actual_logits, expected_logits, rtol=1e-5, atol=1e-5)
+        # A one-row query must attend over the full context, not only key zero.
+        sibling = expected_logits[:, -1:].argmax(dim=-1)
+        expected_s2 = reference.decode_s2(mw, expected_context, sibling)
+        actual_s2 = model.decode_s2(actual_context, sibling)
+        torch.testing.assert_close(actual_s2, expected_s2, rtol=1e-5, atol=1e-5)
+        torch.testing.assert_close(actual_s2.argmax(dim=-1), expected_s2.argmax(dim=-1), rtol=0, atol=0)
 
-    obtained = pred_df[FEATURE_NAMES].to_numpy(dtype=np.float32)
 
-    abs_diff = np.abs(obtained - expected)
-    rel_diff = abs_diff / (np.abs(expected) + 1e-9)
-    print(f"Abs diff: {np.max(abs_diff)}, Rel diff: {np.max(rel_diff)}")
+@pytest.mark.parametrize("context_len", [256, 512])
+@pytest.mark.parametrize("horizon,offset", [(8, 0), (30, 0), (30, 17), (30, 33), (30, 49)])
+def test_kronos_predictor_matches_independent_greedy_rollout(checkpoint_models, context_len, horizon, offset):
+    """Retain both context lengths, eight-step parity and four 30-step windows.
 
-    np.testing.assert_allclose(obtained, expected, rtol=REL_TOLERANCE)
-
-@pytest.mark.parametrize("context_len, expected_mse", zip(MSE_CTX_LEN, MSE_EXPECTED))
-def test_kronos_predictor_mse(context_len, expected_mse):
-    set_seed(SEED)
-
-    df = pd.read_csv(INPUT_DATA_PATH, parse_dates=["timestamps"])
-    if df.shape[0] <= context_len + MSE_PRED_LEN:
-        raise ValueError("Example data does not contain enough rows for the random sample regression test.")
-
-    tokenizer = KronosTokenizer.from_pretrained("NeoQuasar/Kronos-Tokenizer-base", revision=TOKENIZER_REVISION)
-    model = Kronos.from_pretrained("NeoQuasar/Kronos-small", revision=MODEL_REVISION)
-    tokenizer.eval()
-    model.eval()
-
-    predictor = KronosPredictor(model, tokenizer, device=DEVICE, max_context=MAX_CTX_LEN)
-
-    valid_region = df.iloc[context_len : df.shape[0] - MSE_PRED_LEN]
-    if valid_region.shape[0] < MSE_SAMPLE_SIZE:
-        raise ValueError("Not enough data points to draw the requested random samples.")
-
-    sampled_rows = valid_region.sample(n=MSE_SAMPLE_SIZE, random_state=SEED).sort_index()
-
-    mse_values = []
-    sample_indices = sampled_rows.index.to_list()
+    Unlike historical CSV/MSE goldens, the expected path comes from a separate
+    equation implementation, not from running this predictor to bless its output.
+    Long windows exercise both append and sliding-context recomputation.
+    """
+    bars = synthetic_bars(offset + context_len + horizon)
+    context = bars.iloc[offset:offset + context_len]
+    future = bars["timestamps"].iloc[offset + context_len:]
+    values = context[FEATURE_NAMES]
+    timestamps = context["timestamps"]
+    tokenizer, model = checkpoint_models["tokenizer"], checkpoint_models["checkpoint"]
+    predictor = KronosPredictor(model, tokenizer, device="cpu", max_context=MAX_CONTEXT)
     with torch.no_grad():
-        for row_idx in tqdm(sample_indices):
-            context_slice = df.iloc[row_idx - context_len : row_idx].copy()
-            future_slice = df.iloc[row_idx : row_idx + MSE_PRED_LEN].copy()
+        expected = reference.greedy_forecast(*_reference_inputs(checkpoint_models),
+                                             values.to_numpy(), timestamps, future, MAX_CONTEXT)
+        forecast = predictor.forecast(df=values, x_timestamp=timestamps, y_timestamp=future,
+                                      pred_len=horizon, T=1.0, top_k=1, top_p=1.0,
+                                      verbose=False, sample_count=1, seed=SEED)
+    assert forecast.raw_paths.shape == (1, 1, horizon, len(FEATURE_NAMES))
+    assert np.isfinite(forecast.raw_paths).all()
+    # Keep the original price-parity relative tolerance; no market-error target.
+    np.testing.assert_allclose(forecast.raw_paths[0, 0], expected, rtol=1e-5, atol=0)
+    np.testing.assert_allclose(forecast.repaired_paths[0, 0], reference.repair(expected), rtol=1e-5, atol=0)
+    assert list(forecast.mean_frame(kind="raw").index) == list(future)
+    assert list(forecast.mean_frame(kind="raw").columns) == FEATURE_NAMES
 
-            pred_df = predictor.predict(
-                df=context_slice[FEATURE_NAMES].reset_index(drop=True),
-                x_timestamp=context_slice["timestamps"].reset_index(drop=True),
-                y_timestamp=future_slice["timestamps"].reset_index(drop=True),
-                pred_len=MSE_PRED_LEN,
-                T=1.0,
-                top_k=1,
-                top_p=1.0,
-                verbose=False,
-                sample_count=1,
-            )
 
-            obtained = pred_df[MSE_FEATURE_NAMES].to_numpy(dtype=np.float32)
-            expected = future_slice[MSE_FEATURE_NAMES].to_numpy(dtype=np.float32)
-            mse_values.append(float(np.mean((obtained - expected) ** 2)))
+@pytest.mark.parametrize("context_len", [256, 512])
+def test_checkpoint_cached_paths_match_equation_reference(checkpoint_models, context_len):
+    """The opt-in cache must preserve parity before and after its window slides."""
+    horizon = 8
+    bars = synthetic_bars(context_len + horizon)
+    context, future = bars.iloc[:context_len], bars["timestamps"].iloc[context_len:]
+    predictor = KronosPredictor(checkpoint_models["checkpoint"], checkpoint_models["tokenizer"],
+                                device="cpu", max_context=MAX_CONTEXT)
+    with torch.no_grad():
+        expected = reference.greedy_forecast(*_reference_inputs(checkpoint_models),
+                                             context[FEATURE_NAMES].to_numpy(), context["timestamps"],
+                                             future, MAX_CONTEXT)
+        result = predictor.forecast(context[FEATURE_NAMES], context["timestamps"], future,
+                                    pred_len=horizon, top_k=1, top_p=1.0, seed=SEED,
+                                    sample_count=1, verbose=False, use_cache=True)
+    assert result.metadata["cache"]["used"] is True
+    np.testing.assert_allclose(result.raw_paths[0, 0], expected, rtol=1e-5, atol=0)
 
-    assert len(mse_values) == MSE_SAMPLE_SIZE, f"Expected {MSE_SAMPLE_SIZE} MSE values, got {len(mse_values)}."
 
-    mse = np.mean(mse_values).item()
-    mse_diff = mse - expected_mse
-    print(f"Average MSE: {mse} (Diff vs expected: {mse_diff:+})")
+def test_reference_attention_has_hand_calculated_causal_suffix_outputs():
+    # Zero Q makes every allowed key equiprobable: suffix rows see 2 then 3
+    # keys. This example independently detects a top-left cross-attention mask.
+    weights = {
+        f"attn.{projection}.weight": torch.eye(2)
+        for projection in ("q_proj", "k_proj", "v_proj", "out_proj")
+    }
+    weights["attn.rotary.inv_freq"] = torch.ones(1)
+    query = torch.zeros(1, 2, 2)
+    context = torch.tensor([[[2.0, 4.0], [6.0, 8.0], [10.0, 12.0]]])
+    actual = reference._attention(weights, "attn", query, context, heads=1)
+    expected = torch.tensor([[[4.0, 6.0], [6.0, 8.0]]])
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
 
-    assert abs(mse_diff) <= MSE_TOLERANCE, f"MSE {mse} differs from expected {expected_mse}"
+
+@pytest.mark.parametrize("frequency", [0.0, math.pi / 2])
+def test_reference_attention_uses_checkpoint_rotary_frequencies(frequency):
+    weights = {
+        f"attn.{projection}.weight": torch.eye(2)
+        for projection in ("q_proj", "k_proj", "v_proj", "out_proj")
+    }
+    weights["attn.rotary.inv_freq"] = torch.tensor([frequency])
+    query = torch.tensor([[[1.0, 0.0]]])
+    context = torch.tensor([[[1.0, 0.0], [0.0, 1.0]]])
+    actual = reference._attention(weights, "attn", query, context, heads=1)
+    # The suffix query is at position one: its scores are cos(frequency), 0.
+    first = 1 / (1 + math.exp(-math.cos(frequency) / math.sqrt(2)))
+    expected = torch.tensor([[[first, 1 - first]]])
+    torch.testing.assert_close(actual, expected, rtol=1e-6, atol=1e-7)
+
+
+def test_reference_token_bits_have_hand_calculated_order_and_scale():
+    weights = {f"{name}.weight": torch.eye(4)
+               for name in ("embed", "quant_embed", "post_quant_embed", "head")}
+    config = {"n_enc_layers": 1, "n_dec_layers": 1, "n_heads": 1,
+              "s1_bits": 2, "s2_bits": 2}
+    pre, post = reference.encode(weights, config, torch.tensor([[[3.0, -2.0, 0.0, 4.0]]]))
+    assert pre.item() == 1
+    assert post.item() == 2
+    decoded = reference.decode(weights, config, pre, post)
+    torch.testing.assert_close(decoded, torch.tensor([[[0.5, -0.5, -0.5, 0.5]]]), rtol=0, atol=0)

@@ -1,0 +1,69 @@
+/* Design read: existing Segoe UI, purple backdrop, white panels and 8px controls.
+   ENERGY 1 / RHYTHM 2 / MOTION 1. The inherited gradient identifies the workspace;
+   dense evidence tables, not decorative metrics, are the focal point. */
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: #283241; line-height: 1.5; }
+.container { max-width: 1400px; margin: 0 auto; padding: 24px; }
+.header { color: #fff; margin-bottom: 24px; background: #4e3e83; padding: 20px 24px; border-radius: 12px; }
+.header h1 { margin: 18px 0 4px; font-size: clamp(1.65rem, 4vw, 2.35rem); }
+.header p { margin: 0; }
+nav { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; }
+nav a, nav span { padding: 10px 0; }
+nav a { color: #fff; }
+nav span { font-weight: 600; }
+a { color: #503397; text-underline-offset: 3px; }
+.panel { background: #fff; border-radius: 12px; padding: 24px; margin-bottom: 24px; min-width: 0; }
+h2 { margin: 0 0 14px; color: #354154; font-size: 1.4rem; }
+h3 { font-size: 1.05rem; margin: 18px 0 10px; }
+p { margin: 8px 0 16px; }
+label { display: block; font-weight: 600; margin-bottom: 6px; }
+select, button { min-height: 44px; font: inherit; border: 1px solid #798598; border-radius: 8px; padding: 9px 12px; }
+select { background: #fff; color: #283241; width: 100%; max-width: 100%; text-overflow: ellipsis; }
+button { background: #503397; color: #fff; border-color: #503397; cursor: pointer; }
+button:hover { background: #3e2677; }
+button:disabled, select:disabled { cursor: not-allowed; color: #535e70; background: #edf0f5; border-color: #798598; }
+:focus-visible { outline: 3px solid #154eb3; outline-offset: 3px; }
+.header a:focus-visible, .skip-link:focus-visible { outline-color: #fff; }
+.skip-link { position: absolute; left: 20px; top: -100px; padding: 12px; color: white; background: #30234e; z-index: 1; }
+.skip-link:focus { top: 10px; }
+.filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 20px; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.section-heading h2, .section-heading p { margin: 0; }
+.section-heading { margin-bottom: 14px; }
+.filters + .section-heading { margin-top: 20px; }
+.notice { background: #eef0fa; border-left: 4px solid #503397; padding: 12px 16px; }
+.notice.error { background: #fff1ed; border-color: #9d321d; color: #7e2919; }
+.muted, .identity { color: #526074; }
+.identity { font-size: .85rem; overflow-wrap: anywhere; margin-bottom: 0; }
+.table-scroll { width: 100%; max-width: 100%; overflow-x: auto; margin: 16px 0; border: 1px solid #cbd2dc; border-radius: 6px; }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+caption { text-align: left; padding: 12px; font-weight: 600; background: #f2f4f9; }
+th, td { text-align: left; vertical-align: top; padding: 12px; border-bottom: 1px solid #dce1e9; }
+th { color: #354154; background: #f2f4f9; font-weight: 600; }
+tbody tr:last-child td { border-bottom: none; }
+.trial-table { min-width: 780px; }
+.compare-label { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+input[type='checkbox'] { width: 20px; height: 20px; accent-color: #503397; flex-shrink: 0; }
+.cell-lines { white-space: pre-line; min-width: 120px; }
+.evidence { margin: 8px 0 16px; }
+.evidence dt { font-weight: 600; color: #354154; padding-top: 10px; overflow-wrap: anywhere; }
+.evidence dd { margin: 4px 0 8px 16px; overflow-wrap: anywhere; }
+.evidence .evidence { padding-left: 12px; border-left: 2px solid #dce1e9; }
+.evidence ul { padding-left: 20px; }
+summary { cursor: pointer; padding: 12px 0; min-height: 44px; font-weight: 600; overflow-wrap: anywhere; }
+details { border-top: 1px solid #dce1e9; margin-top: 16px; }
+.trial-table details { margin-top: 0; border-top: 0; }
+.trial-table summary { padding-top: 0; }
+.holdout { border-top: 4px solid #503397; }
+[hidden] { display: none !important; }
+@media (max-width: 900px) { .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) {
+    .container { padding: 12px; }
+    .panel, .header { padding: 16px; }
+    .filters { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .section-heading { align-items: stretch; flex-direction: column; gap: 12px; }
+    .section-heading button { width: 100%; }
+    th, td { padding: 10px; }
+    .evidence dd { margin-left: 8px; }
+    .evidence .evidence { padding-left: 6px; }
+}

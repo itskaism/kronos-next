@@ -1,0 +1,101 @@
+{
+  "artifacts": [
+    {
+      "corpus_provenance": {
+        "description": "Model card states pretraining on over 12 billion K-line records from over 45 global exchanges.",
+        "no_leakage_claim": false,
+        "provenance_risk_acknowledged": true,
+        "source_disclosure": "aggregate-only",
+        "window_disclosure": "not-disclosed"
+      },
+      "files": [
+        {
+          "path": ".gitattributes",
+          "sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361",
+          "size_bytes": 1519
+        },
+        {
+          "path": "README.md",
+          "sha256": "33ba1550110c020dc30da869c91a65749009af7671dff0dce98fc0a914f3fc04",
+          "size_bytes": 8855
+        },
+        {
+          "path": "config.json",
+          "sha256": "5e0f6a605d5f81b5c9b559fe5cf716a1acb041c744e6f41bd05b097b7a685396",
+          "size_bytes": 228
+        },
+        {
+          "path": "model.safetensors",
+          "sha256": "b082dfcbd8e8c142a725c8bbb99781802f38fec81210e13479effb32b3c3e020",
+          "size_bytes": 98980656
+        }
+      ],
+      "license_evidence": {
+        "declaration_source": "hugging-face-model-card-front-matter",
+        "declared_license": "mit",
+        "evidence_path": "README.md",
+        "evidence_sha256": "33ba1550110c020dc30da869c91a65749009af7671dff0dce98fc0a914f3fc04",
+        "independent_legal_review": false,
+        "redistribution_authorized": false
+      },
+      "repo_id": "NeoQuasar/Kronos-small",
+      "revision": "901c26c1332695a2a8f243eb2f37243a37bea320",
+      "role": "checkpoint"
+    },
+    {
+      "corpus_provenance": {
+        "description": "Model card states pretraining on over 12 billion K-line records from over 45 global exchanges.",
+        "no_leakage_claim": false,
+        "provenance_risk_acknowledged": true,
+        "source_disclosure": "aggregate-only",
+        "window_disclosure": "not-disclosed"
+      },
+      "files": [
+        {
+          "path": ".gitattributes",
+          "sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361",
+          "size_bytes": 1519
+        },
+        {
+          "path": "README.md",
+          "sha256": "24d59758e911d355a79608b6686610a14f649270d6d852f3d86b2a1e8232ce89",
+          "size_bytes": 8863
+        },
+        {
+          "path": "config.json",
+          "sha256": "2366e7ccfec76cbc19cf3c4c1b9c5d901be336ca1e83f2d2292c9bff381b77a2",
+          "size_bytes": 301
+        },
+        {
+          "path": "model.safetensors",
+          "sha256": "59d85f6af76a2c3b8240ea06cb21db4213b4eeca053f246b23e29cf832fc6bee",
+          "size_bytes": 15842368
+        }
+      ],
+      "license_evidence": {
+        "declaration_source": "hugging-face-model-card-front-matter",
+        "declared_license": "mit",
+        "evidence_path": "README.md",
+        "evidence_sha256": "24d59758e911d355a79608b6686610a14f649270d6d852f3d86b2a1e8232ce89",
+        "independent_legal_review": false,
+        "redistribution_authorized": false
+      },
+      "repo_id": "NeoQuasar/Kronos-Tokenizer-base",
+      "revision": "0e0117387f39004a9016484a186a908917e22426",
+      "role": "tokenizer"
+    }
+  ],
+  "host": "huggingface.co",
+  "manifest_hash": "88d2d9cb930ae964137e95ef09679634050212155af3ba687535452b311ac5fd",
+  "policy": {
+    "blocking_reasons": [
+      "Model-card license declaration is not independent legal clearance for weights or training data.",
+      "Pretraining corpus constituents, licenses, and time window are not disclosed."
+    ],
+    "checkpoint_promotion_authorized": false,
+    "no_leakage_claim": false,
+    "redistribution_authorized": false,
+    "research_use_only": true
+  },
+  "schema_version": 1
+}

@@ -1,0 +1,72 @@
+[build-system]
+requires = ["setuptools==84.2.1", "wheel==0.47.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kronos-next"
+version = "0.1.0"
+description = "Community-maintained continuation of Kronos, a foundation model for financial K-line (candlestick) forecasting"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+  "numpy==1.26.4",
+  "pandas==2.2.2",
+  "torch==2.13.0",
+  "einops==0.8.1",
+  "huggingface_hub==0.33.1",
+  "certifi==2026.10.23",
+  "filelock==4.3.0",
+  "fsspec==2026.9.0",
+  "idna==3.18",
+  "matplotlib==3.9.3",
+  "Pillow==13.0.0",
+  "PyYAML==6.0.3",
+  "tqdm==4.67.1",
+  "urllib3==2.8.0",
+  "safetensors==0.6.2",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest==9.0.3",
+  "pytest-socket==0.8.0",
+  "pytest-xdist==3.8.0",
+  "setuptools==84.2.1",
+  "wheel==0.47.0",
+]
+onnx = [
+  "onnx==1.22.0",
+  "onnxruntime==1.23.2",
+]
+webui = [
+  "Flask==3.1.3",
+  "Flask-Cors==6.0.5",
+  "plotly==5.17.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/itskaism/kronos-next"
+Repository = "https://github.com/itskaism/kronos-next"
+Issues = "https://github.com/itskaism/kronos-next/issues"
+
+[project.scripts]
+kronos-research = "kronos_ops.experiment_matrix:main"
+kronos-dukascopy = "kronos_ops.dukascopy:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["model*", "kronos_ops*", "finetune.utils*", "finetune_csv*"]
+namespaces = true
+exclude = ["kronos_ops.dukascopy_node.node_modules*"]
+
+[tool.setuptools.package-data]
+kronos_ops = ["dukascopy_node/bridge.cjs", "dukascopy_node/package.json", "dukascopy_node/package-lock.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q --strict-markers"
+markers = [
+  "checkpoint: pinned external checkpoint and tokenizer parity tests",
+  "package: isolated wheel build and package artifact tests",
+]

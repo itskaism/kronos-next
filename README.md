@@ -1,337 +1,322 @@
-<div align="center">
-  <h2><b>Kronos: A Foundation Model for the Language of Financial Markets </b></h2>
-</div>
-
-
-<div align="center">
-
-</a> 
-<a href="https://huggingface.co/NeoQuasar"> 
-<img src="https://img.shields.io/badge/🤗-Hugging_Face-yellow" alt="Hugging Face"> 
-</a> 
-<a href="https://shiyu-coder.github.io/Kronos-demo/"> <img src="https://img.shields.io/badge/🚀-Live_Demo-brightgreen" alt="Live Demo"> </a>
-<a href="https://github.com/shiyu-coder/Kronos/graphs/commit-activity"> 
-<img src="https://img.shields.io/github/last-commit/shiyu-coder/Kronos?color=blue" alt="Last Commit"> 
-</a> 
-<a href="https://github.com/shiyu-coder/Kronos/stargazers"> 
-<img src="https://img.shields.io/github/stars/shiyu-coder/Kronos?color=lightblue" alt="GitHub Stars"> 
-</a> 
-<a href="https://github.com/shiyu-coder/Kronos/network/members"> 
-<img src="https://img.shields.io/github/forks/shiyu-coder/Kronos?color=yellow" alt="GitHub Forks"> 
-</a> 
-<a href="./LICENSE"> 
-<img src="https://img.shields.io/github/license/shiyu-coder/Kronos?color=green" alt="License"> 
-</a>
-
-</div>
-
-<div align="center">
-  <!-- Keep these links. Translations will automatically update with the README. -->
-  <a href="https://zdoc.app/de/shiyu-coder/Kronos">Deutsch</a> | 
-  <a href="https://zdoc.app/es/shiyu-coder/Kronos">Español</a> | 
-  <a href="https://zdoc.app/fr/shiyu-coder/Kronos">Français</a> | 
-  <a href="https://zdoc.app/ja/shiyu-coder/Kronos">日本語</a> | 
-  <a href="https://zdoc.app/ko/shiyu-coder/Kronos">한국어</a> | 
-  <a href="https://zdoc.app/pt/shiyu-coder/Kronos">Português</a> | 
-  <a href="https://zdoc.app/ru/shiyu-coder/Kronos">Русский</a> | 
-  <a href="https://zdoc.app/zh/shiyu-coder/Kronos">中文</a>
-</div>
-
 <p align="center">
-
-<img src="./figures/logo.png" width="100">
-
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/hero-dark.svg">
+    <img alt="kronos-next" src="assets/brand/hero-light.svg" width="720">
+  </picture>
 </p>
 
-> Kronos is the **first open-source foundation model** for financial candlesticks (K-lines), 
-> trained on data from over **45 global exchanges**.
-
-
-</div>
-
-## 📰 News
-*   🚩 **[2025.11.10]** Kronos has been accpeted by AAAI 2026.
-*   🚩 **[2025.08.17]** We have released the scripts for fine-tuning! Check them out to adapt Kronos to your own tasks.
-*   🚩 **[2025.08.02]** Our paper is now available on [arXiv](https://arxiv.org/abs/2508.02739)!
-
 <p align="center">
-
-## 📜 Introduction
-
-**Kronos** is a family of decoder-only foundation models, pre-trained specifically for the "language" of financial markets—K-line sequences. Unlike general-purpose TSFMs, Kronos is designed to handle the unique, high-noise characteristics of financial data. It leverages a novel two-stage framework: 
-1. A specialized tokenizer first quantizes continuous, multi-dimensional K-line data (OHLCV) into **hierarchical discrete tokens**. 
-2. A large, autoregressive Transformer is then pre-trained on these tokens, enabling it to serve as a unified model for diverse quantitative tasks.
-
-<p align="center">
-    <img src="figures/overview.png" alt="" align="center" width="700px" />
+  Forecast financial candlestick (K-line) series with the Kronos foundation
+  model, with corrected sampling, attention and fine-tuning code.
 </p>
 
-## ✨ Live Demo 
-We have set up a live demo to visualize Kronos's forecasting results. The webpage showcases a forecast for the **BTC/USDT** trading pair over the next 24 hours. 
+<p align="center">
+  <a href="https://github.com/itskaism/kronos-next/actions/workflows/tests.yml"><img alt="tests" src="https://github.com/itskaism/kronos-next/actions/workflows/tests.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-blue"></a>
+  <img alt="Python 3.11 and 3.12" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-blue">
+</p>
 
-**👉 [Access the Live Demo Here](https://shiyu-coder.github.io/Kronos-demo/)** 
+<p align="center">
+  A community continuation of <a href="https://github.com/shiyu-coder/Kronos">Kronos</a>
+  by Yu Shi, Zongliang Fu, Shuo Chen, Bohan Zhao, Wei Xu, Changshui Zhang and
+  Jian Li (<a href="https://arxiv.org/abs/2508.02739">paper</a>).
+  Not affiliated with the original authors.
+</p>
 
-## 📦 Model Zoo 
-We release a family of pre-trained models with varying capacities to suit different computational and application needs. All models are readily accessible from the Hugging Face Hub.
+> [!IMPORTANT]
+> This is research software. Nothing here is investment advice or evidence of
+> a profitable trading strategy. In the maintainers' own evaluation on XAUUSD
+> (gold) bars, untouched Kronos-small forecasting six bars ahead had a higher
+> terminal-close mean absolute error than a last-close (persistence) forecast
+> on all nine timeframes from M1 to MN1, over 1,554 forecast origins in 2025.
+> In later fine-tuning experiments on the same origins, the best variants
+> reached 1.02 to 1.03 times the persistence error, and none beat persistence
+> significantly. Details:
+> [training and evaluation record](docs/research/2026-10-25-pretrained-gpu-training.md#what-the-audit-found).
 
-| Model        | Tokenizer                                                                       | Context length | Params  | Open-source                                                               |
-|--------------|---------------------------------------------------------------------------------| -------------- | ------ |---------------------------------------------------------------------------|
-| Kronos-mini  | [Kronos-Tokenizer-2k](https://huggingface.co/NeoQuasar/Kronos-Tokenizer-2k)     | 2048           | 4.1M   | ✅ [NeoQuasar/Kronos-mini](https://huggingface.co/NeoQuasar/Kronos-mini)  |
-| Kronos-small | [Kronos-Tokenizer-base](https://huggingface.co/NeoQuasar/Kronos-Tokenizer-base) | 512            | 24.7M  | ✅ [NeoQuasar/Kronos-small](https://huggingface.co/NeoQuasar/Kronos-small) |
-| Kronos-base  | [Kronos-Tokenizer-base](https://huggingface.co/NeoQuasar/Kronos-Tokenizer-base) | 512            | 102.3M | ✅ [NeoQuasar/Kronos-base](https://huggingface.co/NeoQuasar/Kronos-base)   |
-| Kronos-large | [Kronos-Tokenizer-base](https://huggingface.co/NeoQuasar/Kronos-Tokenizer-base) | 512            | 499.2M | ❌                                                                         |
+## Why this repository exists
 
+As of 2026-12-06, the last commit to
+[shiyu-coder/Kronos](https://github.com/shiyu-coder/Kronos) is from
+2026-04-13, and 223 of its 311 issues and 79 of its 113 pull requests are open.
+Several open issues report defects in sampling, attention and fine-tuning that
+change forecasts or training results. Some open pull requests that claim to
+fix bugs would introduce new ones, such as removing the causal mask from
+training-time cross-attention.
 
-## 🚀 Getting Started
+This repository starts from upstream `master` with its full history, fixes
+many of those defects, and accepts contributions. The model architecture,
+the paper and the released checkpoints belong to the upstream authors. This
+repository has not trained a new foundation model.
 
-### Installation
+## Install
 
-1. Install Python 3.10+, and then install the dependencies:
+Python 3.11 or 3.12. The package is not on PyPI; install it from source with
+[uv](https://docs.astral.sh/uv/):
 
-```shell
-pip install -r requirements.txt
+```bash
+git clone https://github.com/itskaism/kronos-next.git
+cd kronos-next
+uv sync --frozen
 ```
 
-### 📈 Making Forecasts
+`pip install .` in a virtual environment also works; `uv sync --frozen`
+additionally pins every transitive dependency to the versions CI tests. Optional
+extras: `uv sync --frozen --extra onnx` for the ONNX backend,
+`--extra webui` for the web UI, `--all-extras` for development. The import
+packages are `model`, `kronos_ops` and `finetune_csv`.
 
-Forecasting with Kronos is straightforward using the `KronosPredictor` class. It handles data preprocessing, normalization, prediction, and inverse normalization, allowing you to get from raw data to forecasts in just a few lines of code.
+Fine-tuning needs an NVIDIA GPU with CUDA. Check that the environment sees it:
 
-**Important Note**: The `max_context` for `Kronos-small` and `Kronos-base` is **512**. This is the maximum sequence length the model can process. For optimal performance, it is recommended that your input data length (i.e., `lookback`) does not exceed this limit. The `KronosPredictor` will automatically handle truncation for longer contexts.
-
-Here is a step-by-step guide to making your first forecast.
-
-#### 1. Load the Tokenizer and Model
-
-First, load a pre-trained Kronos model and its corresponding tokenizer from the Hugging Face Hub.
-
-```python
-from model import Kronos, KronosTokenizer, KronosPredictor
-
-# Load from Hugging Face Hub
-tokenizer = KronosTokenizer.from_pretrained("NeoQuasar/Kronos-Tokenizer-base")
-model = Kronos.from_pretrained("NeoQuasar/Kronos-small")
+```bash
+uv run python -c "import torch; assert torch.cuda.is_available(), 'CUDA is required for training'; print(torch.cuda.get_device_name(0))"
 ```
 
-#### 2. Instantiate the Predictor
+Inference runs on CPU, CUDA or Apple MPS. `from_pretrained` downloads weights
+from Hugging Face when they are not cached. For offline use, local folders and
+mirrors, see [Loading checkpoints](docs/loading-checkpoints.md).
 
-Create an instance of `KronosPredictor`, passing the model, tokenizer, and desired device.
+## Quick start
 
-```python
-# Initialize the predictor
-predictor = KronosPredictor(model, tokenizer, max_context=512)
-```
-
-#### 3. Prepare Input Data
-
-The `predict` method requires three main inputs:
--   `df`: A pandas DataFrame containing the historical K-line data. It must include columns `['open', 'high', 'low', 'close']`. `volume` and `amount` are optional.
--   `x_timestamp`: A pandas Series of timestamps corresponding to the historical data in `df`.
--   `y_timestamp`: A pandas Series of timestamps for the future periods you want to predict.
+`predict` takes the same arguments and returns the same DataFrame as upstream
+Kronos: columns `open`, `high`, `low`, `close`, `volume`, `amount`, indexed by
+the forecast timestamps. Bring your own bars; `volume` and `amount` are
+optional.
 
 ```python
 import pandas as pd
+from model import Kronos, KronosTokenizer, KronosPredictor
 
-# Load your data
-df = pd.read_csv("./data/XSHG_5min_600977.csv")
-df['timestamps'] = pd.to_datetime(df['timestamps'])
+tokenizer = KronosTokenizer.from_pretrained("NeoQuasar/Kronos-Tokenizer-base")
+model = Kronos.from_pretrained("NeoQuasar/Kronos-small")
+predictor = KronosPredictor(model, tokenizer, max_context=512)
 
-# Define context window and prediction length
-lookback = 400
-pred_len = 120
+df = pd.read_csv("your_bars.csv", parse_dates=["timestamps"])
+lookback, pred_len = 400, 120
+x_df = df.loc[:lookback - 1, ["open", "high", "low", "close", "volume", "amount"]]
+x_timestamp = df.loc[:lookback - 1, "timestamps"]
+y_timestamp = df.loc[lookback:lookback + pred_len - 1, "timestamps"]
 
-# Prepare inputs for the predictor
-x_df = df.loc[:lookback-1, ['open', 'high', 'low', 'close', 'volume', 'amount']]
-x_timestamp = df.loc[:lookback-1, 'timestamps']
-y_timestamp = df.loc[lookback:lookback+pred_len-1, 'timestamps']
-```
-
-#### 4. Generate Forecasts 
-
-Call the `predict` method to generate forecasts. You can control the sampling process with parameters like `T`, `top_p`, and `sample_count` for probabilistic forecasting.
-
-```python
-# Generate predictions
-pred_df = predictor.predict(
-    df=x_df,
-    x_timestamp=x_timestamp,
-    y_timestamp=y_timestamp,
-    pred_len=pred_len,
-    T=1.0,          # Temperature for sampling
-    top_p=0.9,      # Nucleus sampling probability
-    sample_count=1  # Number of forecast paths to generate and average
-)
-
-print("Forecasted Data Head:")
+pred_df = predictor.predict(df=x_df, x_timestamp=x_timestamp, y_timestamp=y_timestamp,
+                            pred_len=pred_len, T=1.0, top_p=0.9, sample_count=1)
 print(pred_df.head())
 ```
 
-The `predict` method returns a pandas DataFrame containing the forecasted values for `open`, `high`, `low`, `close`, `volume`, and `amount`, indexed by the `y_timestamp` you provided.
-
-For efficient processing of multiple time series, Kronos provides a `predict_batch` method that enables parallel prediction on multiple datasets simultaneously. This is particularly useful when you need to forecast multiple assets or time periods at once.
+The returned frame is the mean over the sampled paths. To keep the paths,
+call `forecast` with the same arguments. It returns a `ForecastResult`:
 
 ```python
-# Prepare multiple datasets for batch prediction
-df_list = [df1, df2, df3]  # List of DataFrames
-x_timestamp_list = [x_ts1, x_ts2, x_ts3]  # List of historical timestamps
-y_timestamp_list = [y_ts1, y_ts2, y_ts3]  # List of future timestamps
-
-# Generate batch predictions
-pred_df_list = predictor.predict_batch(
-    df_list=df_list,
-    x_timestamp_list=x_timestamp_list,
-    y_timestamp_list=y_timestamp_list,
-    pred_len=pred_len,
-    T=1.0,
-    top_p=0.9,
-    sample_count=1,
-    verbose=True
-)
-
-# pred_df_list contains prediction results in the same order as input
-for i, pred_df in enumerate(pred_df_list):
-    print(f"Predictions for series {i}:")
-    print(pred_df.head())
+result = predictor.forecast(df=x_df, x_timestamp=x_timestamp, y_timestamp=y_timestamp,
+                            pred_len=pred_len, T=0.6, top_p=0.9, sample_count=10, seed=7)
+print(result.raw_paths.shape)               # (1, 10, 120, 6): series, path, step, column
+low = result.quantile_frame(0.1)            # empirical 10% quantile of the raw paths
+high = result.quantile_frame(0.9)
+point = result.mean_frame(kind="repaired")  # what predict returns for the same seed
 ```
 
-**Important Requirements for Batch Prediction:**
-- All series must have the same historical length (lookback window)
-- All series must have the same prediction length (`pred_len`)
-- Each DataFrame must contain the required columns: `['open', 'high', 'low', 'close']`
-- `volume` and `amount` columns are optional and will be filled with zeros if missing
+`predict_batch` and `forecast_batch` do the same for a list of series of equal
+length. Quantiles from the paths are empirical, not calibrated coverage.
+[docs/forecasting.md](docs/forecasting.md) covers seeds, provenance metadata,
+timeframe-conditioned checkpoints and the KV cache;
+[docs/migrating-from-upstream.md](docs/migrating-from-upstream.md) lists what
+behaves differently from upstream code.
 
-The `predict_batch` method leverages GPU parallelism for efficient processing and automatically handles normalization and denormalization for each series independently.
+## What changed from upstream
 
-#### 5. Example and Visualization
+Issue and pull request numbers refer to
+[shiyu-coder/Kronos](https://github.com/shiyu-coder/Kronos).
 
-For a complete, runnable script that includes data loading, prediction, and plotting, please see [`examples/prediction_example.py`](examples/prediction_example.py).
+| Change | Upstream reports | Code |
+|---|---|---|
+| Inference runs in eval mode, so dropout is off; previous train/eval modes are restored afterwards | #415, #55; PRs #382, #407, #431, #433 | `model/kronos.py` |
+| Top-k and top-p both apply when both are set; `None` disables a filter; the caller's logits are not modified | PRs #262, #431, #351, #238, #244 | `model/kronos.py` |
+| Dependency-layer cross-attention is causal in eval mode as well as training mode | #199 | `model/module.py` |
+| A single query in `decode_s2` takes the rotary positions of the key suffix instead of position 0 | #423 | `model/module.py` |
+| `key_padding_mask` (True means padding) is converted to the allow-mask that SDPA expects | #427 | `model/module.py` |
+| BSQ quantizer computes token indices before scaling and returns the right number of gradients | #295 | `model/module.py` |
+| The rotary cos/sin cache is rebuilt after the model moves to another device | PR #410 | `model/module.py` |
+| The rotary cache hands each caller the table of its own length, so concurrent forecasts of different lengths no longer share one | | `model/module.py` |
+| CSV fine-tuning normalises each window with lookback statistics only (upstream fixed only the Qlib dataset) | #84, #227, #228; PR #263 | `finetune_csv/preprocessing.py` |
+| The Qlib backtest signal uses de-normalised returns over the forecast horizon | #28, #85 | `finetune/qlib_signal.py` |
+| Malformed requests raise `ValueError`: lengths, sampling parameters, timestamp order and timezone, NaN or infinite values | #31, #153 | `model/kronos.py` |
+| An existing `amount` column is kept when `volume` is missing | #229 | `model/kronos.py` |
+| A history longer than `max_context` is cut to its last `max_context` rows before normalisation and tokenisation | #229 | `model/kronos.py` |
+| A checkpoint whose `config.json` is not found (a folder without it, a Hub id that was never downloaded, the other class's checkpoint) raises `FileNotFoundError` naming it, instead of "missing 16 required positional arguments" | #11, #17, #47, #62, #103, #113, #122, #123, #146, #164, #165, #180, #195, #240 | `model/kronos.py` |
+| Checkpoints load strictly, so one that does not fit the model class fails instead of loading with random weights; a predictor and a tokenizer with different token widths, or a released pair that does not belong together, are refused | | `kronos_ops/checkpoint_pairing.py` |
+| `calc_time_stamps` accepts a `DatetimeIndex` | PRs #412, #431 | `model/kronos.py` |
+| Importing `model.kronos` no longer appends `"../"` to `sys.path` | PR #245 | `model/kronos.py` |
+| Each sampled path is repaired before averaging: high and low enclose open and close, volume and amount are not negative; raw paths stay available | #130 | `model/kronos.py` |
+| Sample paths, quantiles and per-path statistics through `forecast` and `ForecastResult` | #5, #24, #125, #375 | `model/forecast.py` |
+| Any number of sample paths for one series, drawn in chunks under the memory bound with recorded chunk seeds | | `kronos_ops/forecast_chunks.py` |
+| A forecast's checks report how many sampled bars were not valid candles, how many prices were at or below zero, and whether the paths agree | #130 | `kronos_ops/forecast_checks.py` |
+| A `seed` argument gives each request its own sampling stream | #38 | `model/kronos.py` |
+| Opt-in KV cache (`use_cache=True`), off by default | #217, #230 | `model/kronos.py` |
+| Faster cached decoding with unchanged results: rotary tables are no longer rebuilt every step, and a single decoding query skips the all-visible mask | | `model/module.py` |
+| Comet is imported only when `use_comet` is set | PR #390 | `finetune/train_predictor.py` |
+| Qlib datasets and predictions are stored as data-only `.npz` files instead of pickle; old `.pkl` files are refused | #216, #377; PR #249 | `finetune/qlib_frames.py` |
+| Tokenizer gradient accumulation on several GPUs all-reduces once per optimizer step | | `finetune/utils/training_utils.py` |
+| Qlib preprocessing takes one instrument at a time instead of densifying the whole universe | #161; PR #361 | `finetune/qlib_data_preprocess.py` |
+| The Qlib backtest raises a clear error when the test split holds no complete window | #107, #158 | `finetune/qlib_test.py` |
+| The CSV trainer finds the tokenizer it just trained when `base_save_path` or `tokenizer_save_name` is customised | PR #413 | `finetune_csv/config_loader.py` |
+| CSV configs are refused when `lookback_window + predict_window + 1` exceeds `max_context`; the shipped XAUUSD lookback is 463 | PR #358 | `finetune_csv/config_loader.py` |
+| Both tokenizer trainers pass the configured AdamW betas | | `finetune/train_tokenizer.py` |
+| A failed multi-GPU sequential run exits instead of waiting at a barrier | | `finetune_csv/train_sequential.py` |
+| The single-file CSV trainer gives validation and test windows the context rows that precede the split, so every bar after a boundary can be scored; those rows are never scored themselves | | `finetune_csv/finetune_base_model.py` |
+| A `--config` save location reaches the derived Qlib checkpoint paths | PR #225 | `finetune/utils/exact_resume.py` |
+| Multi-GPU runs allow a collective to wait two hours instead of PyTorch's ten minutes (`KRONOS_DDP_TIMEOUT_MINUTES`) | | `finetune/utils/training_utils.py` |
+| Training logs: total training time counts from the start of training; the model size no longer prints `1000.0K` | PRs #402, #430 | `finetune/utils/training_utils.py` |
+| Web UI future bars skip weekdays and times of day at which the loaded series never trades | #80; PR #342 | `webui/windowing.py` |
+| Web UI loads Kronos-small and Tokenizer-base at pinned Hub revisions | | `webui/app.py` |
+| Web UI passes at most `max_context` rows to the model, never shows a forecast under another dataset, announces its busy state to screen readers and preselects the accelerator the machine has | #229; PR #384 | `webui/` |
+| The web UI start script installs nothing, and the launcher exits with an error status when it cannot start | | `webui/start.sh`, `webui/run.py` |
+| Web UI binds to localhost with debug off, enables CORS only for configured origins and keeps file access inside its data directory; it has no authentication | #378 | `webui/` |
+| ONNX export and a CPU inference backend | | [docs/onnx.md](docs/onnx.md) |
+| CUDA fine-tuning with exact resume, selected-best export and predictor LoRA | | [docs/finetune-qlib.md](docs/finetune-qlib.md) |
+| Evaluation helpers: point-in-time checks, purged splits, paired evaluation, train-only calibration | | [docs/data-integrity.md](docs/data-integrity.md) |
+| Optional Dukascopy connector and local XAUUSD research workflow | | [docs/data-dukascopy.md](docs/data-dukascopy.md) |
 
-Running this script will generate a plot comparing the ground truth data against the model's forecast, similar to the one shown below:
+The attention, rotary-position and sampling fixes can change forecasts from
+the same upstream weights, so do not expect output identical to upstream.
 
-<p align="center">
-    <img src="figures/prediction_example.png" alt="Forecast Example" align="center" width="600px" />
-</p>
+## Models and checkpoints
 
-Additionally, we provide a script that makes predictions without Volume and Amount data, which can be found in [`examples/prediction_wo_vol_example.py`](examples/prediction_wo_vol_example.py).
+kronos-next uses the upstream checkpoints from the
+[NeoQuasar collection](https://huggingface.co/NeoQuasar) on Hugging Face. It
+publishes no new pretrained weights.
 
+| Upstream model | Tokenizer | Context length | Parameters | Weights |
+|---|---|---:|---:|---|
+| Kronos-mini | [Tokenizer-2k](https://huggingface.co/NeoQuasar/Kronos-Tokenizer-2k) | 2048 | 4.1M | [Kronos-mini](https://huggingface.co/NeoQuasar/Kronos-mini) |
+| Kronos-small | [Tokenizer-base](https://huggingface.co/NeoQuasar/Kronos-Tokenizer-base) | 512 | 24.7M | [Kronos-small](https://huggingface.co/NeoQuasar/Kronos-small) |
+| Kronos-base | [Tokenizer-base](https://huggingface.co/NeoQuasar/Kronos-Tokenizer-base) | 512 | 102.3M | [Kronos-base](https://huggingface.co/NeoQuasar/Kronos-base) |
 
-## 🔧 Finetuning on Your Own Data (A-Share Market Example)
+Kronos-large is not available: its weights are not public upstream, and this
+repository does not have them.
 
-We provide a complete pipeline for finetuning Kronos on your own datasets. As an example, we demonstrate how to use [Qlib](https://github.com/microsoft/qlib) to prepare data from the Chinese A-share market and conduct a simple backtest.
+## Known limits
 
-> **Disclaimer:** This pipeline is intended as a demonstration to illustrate the finetuning process. It is a simplified example and not a production-ready quantitative trading system. A robust quantitative strategy requires more sophisticated techniques, such as portfolio optimization and risk factor neutralization, to achieve stable alpha.
+These are the questions upstream users ask most often. Numbers in parentheses
+are issues in the upstream repository.
 
-The finetuning process is divided into four main steps:
+**Forecasts are not a profit signal.** Direction accuracy near 50% is the
+normal zero-shot result; the upstream owner said as much (#35, #50, #68), and
+users who measured it independently found the same (#299, #354, #375, #387).
+In the maintainers' H1 XAUUSD holdout, direction accuracy was 49.3% to 50.8%.
+Compare any result with a last-close (persistence) forecast, and prefer IC,
+RankIC and interval coverage over hit rate (#75).
 
-1.  **Configuration**: Set up paths and hyperparameters.
-2.  **Data Preparation**: Process and split your data using Qlib.
-3.  **Model Finetuning**: Finetune the Tokenizer and the Predictor models.
-4.  **Backtesting**: Evaluate the finetuned model's performance.
+**The model tends to predict reversals.** It often forecasts a fall after a
+rise and a rise after a fall, and it does worst in trends (#33, #46, #156,
+#215, #422).
 
-### Prerequisites
+**Forecasts are random samples.** Two runs give different paths unless you
+pass the same `seed`. The paper's settings are `T=0.6`, `top_p=0.9` and 10
+samples (#10, #179). Averaging smooths the paths: in one of the maintainers'
+measurements, the standard deviation of log price changes fell from 0.0320
+for one path to 0.0080 for the mean of 30. Do not measure risk on the mean
+that `predict` returns; use the paths from `forecast` (#375, PR #395,
+[measurement](docs/model-research-decision.md)). One call draws only as many
+paths as fit a 1 GiB workspace estimate: at a 512-bar context, 42 for
+Kronos-small and 19 for Kronos-base. `kronos_ops.forecast_chunks.forecast_in_chunks`
+draws more in several calls and records the chunk seeds.
 
-1.  First, ensure you have all dependencies from `requirements.txt` installed.
-2.  This pipeline relies on `qlib`. Please install it:
-    ```shell
-      pip install pyqlib
-    ```
-3.  You will need to prepare your Qlib data. Follow the [official Qlib guide](https://github.com/microsoft/qlib) to download and set up your data locally. The example scripts assume you are using daily frequency data.
+**Backtests before mid-2024 are in-sample.** The upstream paper
+[reports pretraining data through June 2024](https://arxiv.org/html/2508.02739v1),
+the owner's statements about the cutoff differ (#117, #204, #265), and the
+pretraining data has not been released (#1, #100). Treat earlier periods as
+seen by the model.
 
-### Step 1: Configure Your Experiment
+**Kronos-large cannot be downloaded.** See
+[Models and checkpoints](#models-and-checkpoints).
 
-All settings for data, training, and model paths are centralized in `finetune/config.py`. Before running any scripts, please **modify the following paths** according to your environment:
+**The input contract is narrow.** Required columns are `open`, `high`, `low`
+and `close`; missing `volume` is filled with zeros and missing `amount` with
+`volume * mean(OHLC)`. Kronos-small and Kronos-base see at most 512 bars of
+context, Kronos-mini 2048 (#92, #115, #159, #181). The model reads exactly
+these six features; extra features need retraining (#144, #210). Timestamps
+must be real bar times. To forecast beyond the last bar, build `y_timestamp`
+yourself from the instrument's trading calendar, skipping closed sessions; it
+must start after the last context timestamp, in the same timezone (#39, #77,
+#82, #102, #186, #218, #220). The web UI skips weekdays and times of day at
+which the loaded bars never trade, but it knows no holidays (#80).
 
-*   `qlib_data_path`: Path to your local Qlib data directory.
-*   `dataset_path`: Directory where the processed train/validation/test pickle files will be saved.
-*   `save_path`: Base directory for saving model checkpoints.
-*   `backtest_result_path`: Directory for saving backtesting results.
-*   `pretrained_tokenizer_path` and `pretrained_predictor_path`: Paths to the pre-trained models you want to start from (can be local paths or Hugging Face model names).
+**Lower training loss does not mean better forecasts.** In one of the
+maintainers' XAUUSD runs, training token loss fell from 1.8381 to 1.3841
+while validation loss rose from 1.6372 to 2.0469, and LoRA fine-tuning on H1
+bars raised holdout MAE by 5.68% to 6.31%
+([record](docs/research/2026-10-25-pretrained-gpu-training.md)). Small
+single-asset datasets overfit within an epoch (#67, #94, #98, #355). A
+fine-tuned tokenizer needs a predictor fine-tuned on its tokens (#200). The
+tokenizer loss can be negative because its entropy term subtracts the
+codebook entropy (#81, #104, #131).
 
-You can also adjust other parameters like `instrument`, `train_time_range`, `epochs`, and `batch_size` to fit your specific task. If you don't use [Comet.ml](https://www.comet.com/), set `use_comet = False`.
+## Fine-tuning
 
-### Step 2: Prepare the Dataset
+Two pipelines are included, both CUDA-only with exact resume:
 
-Run the data preprocessing script. This script will load raw market data from your Qlib directory, process it, split it into training, validation, and test sets, and save them as pickle files.
+- [CSV fine-tuning](finetune_csv/README.md) for your own bars, with an
+  XAUUSD configuration as the main example.
+- [Qlib fine-tuning](docs/finetune-qlib.md) for the upstream Chinese A-share
+  demonstration with a top-K backtest.
 
-```shell
-python finetune/qlib_data_preprocess.py
-```
+The repository distributes no market data and no locally trained weights.
+Use data you are licensed to train on. The CSV pipeline requires you to
+declare the feed, quote basis, timezone, bar timestamp convention and which
+features are observed.
 
-After running, you will find `train_data.pkl`, `val_data.pkl`, and `test_data.pkl` in the directory specified by `dataset_path` in your config.
+## Web UI
 
-### Step 3: Run the Finetuning
+Install the `webui` extra, then run `cd webui && uv run python run.py`. It listens on
+`127.0.0.1:7070` and has no authentication, so do not expose it on a shared
+network. See [webui/README.md](webui/README.md).
 
-The finetuning process consists of two stages: finetuning the tokenizer and then the predictor. Both training scripts are designed for multi-GPU training using `torchrun`.
+## Documentation
 
-#### 3.1 Finetune the Tokenizer
+[docs/README.md](docs/README.md) indexes the guides for forecasting, loading
+checkpoints, ONNX, fine-tuning and data connectors, and the maintainers'
+research records.
 
-This step adjusts the tokenizer to the data distribution of your specific domain.
+## Roadmap
 
-```shell
-# Replace NUM_GPUS with the number of GPUs you want to use (e.g., 2)
-torchrun --standalone --nproc_per_node=NUM_GPUS finetune/train_tokenizer.py
-```
+kronos-next is moving to Rust, one part at a time, starting with the
+inference engine. The Python implementation stays the reference until the
+Rust part that replaces it passes parity tests on the pinned checkpoints. The
+order and the rules are in the
+[roadmap issue](https://github.com/itskaism/kronos-next/issues/13).
 
-The best tokenizer checkpoint will be saved to the path configured in `config.py` (derived from `save_path` and `tokenizer_save_folder_name`).
+The first part is in [`rust/`](rust/README.md): an inference engine on
+libtorch that reproduces `KronosPredictor.forecast` for one series on the
+pinned checkpoints, bit for bit on CUDA in the maintainers' parity run. It has
+no KV cache yet and is not built in CI.
 
-#### 3.2 Finetune the Predictor
+## Contributing
 
-This step finetunes the main Kronos model for the forecasting task.
+Bug reports, fixes and evaluations are welcome. Read
+[CONTRIBUTING.md](CONTRIBUTING.md) first: it has the test command, the rules
+for pull requests, and what a claim about forecast quality must include.
+Ask questions in [Discussions](https://github.com/itskaism/kronos-next/discussions).
+Report security problems privately as described in [SECURITY.md](SECURITY.md).
 
-```shell
-# Replace NUM_GPUS with the number of GPUs you want to use (e.g., 2)
-torchrun --standalone --nproc_per_node=NUM_GPUS finetune/train_predictor.py
-```
+## Citation
 
-The best predictor checkpoint will be saved to the path configured in `config.py`.
-
-### Step 4: Evaluate with Backtesting
-
-Finally, run the backtesting script to evaluate your finetuned model. This script loads the models, performs inference on the test set, generates prediction signals (e.g., forecasted price change), and runs a simple top-K strategy backtest.
-
-```shell
-# Specify the GPU for inference
-python finetune/qlib_test.py --device cuda:0
-```
-
-The script will output a detailed performance analysis in your console and generate a plot showing the cumulative return curves of your strategy against the benchmark, similar to the one below:
-
-<p align="center">
-    <img src="figures/backtest_result_example.png" alt="Backtest Example" align="center" width="700px" />
-</p>
-
-### 💡 From Demo to Production: Important Considerations
-
-*   **Raw Signals vs. Pure Alpha**: The signals generated by the model in this demo are raw predictions. In a real-world quantitative workflow, these signals would typically be fed into a portfolio optimization model. This model would apply constraints to neutralize exposure to common risk factors (e.g., market beta, style factors like size and value), thereby isolating the **"pure alpha"** and improving the strategy's robustness.
-*   **Data Handling**: The provided `QlibDataset` is an example. For different data sources or formats, you will need to adapt the data loading and preprocessing logic.
-*   **Strategy and Backtesting Complexity**: The simple top-K strategy used here is a basic starting point. Production-level strategies often incorporate more complex logic for portfolio construction, dynamic position sizing, and risk management (e.g., stop-loss/take-profit rules). Furthermore, a high-fidelity backtest should meticulously model transaction costs, slippage, and market impact to provide a more accurate estimate of real-world performance.
-
-> **📝 AI-Generated Comments**: Please note that many of the code comments within the `finetune/` directory were generated by an AI assistant (Gemini 2.5 Pro) for explanatory purposes. While they aim to be helpful, they may contain inaccuracies. We recommend treating the code itself as the definitive source of logic.
-
-## 📖 Citation
-
-If you use Kronos in your research, we would appreciate a citation to our [paper](https://arxiv.org/abs/2508.02739):
+If you use Kronos in research, cite the upstream paper:
 
 ```
 @misc{shi2025kronos,
-      title={Kronos: A Foundation Model for the Language of Financial Markets}, 
+      title={Kronos: A Foundation Model for the Language of Financial Markets},
       author={Yu Shi and Zongliang Fu and Shuo Chen and Bohan Zhao and Wei Xu and Changshui Zhang and Jian Li},
       year={2025},
       eprint={2508.02739},
       archivePrefix={arXiv},
       primaryClass={q-fin.ST},
-      url={https://arxiv.org/abs/2508.02739}, 
+      url={https://arxiv.org/abs/2508.02739},
 }
 ```
 
-## 📜 License 
-This project is licensed under the [MIT License](./LICENSE).
+[CITATION.cff](CITATION.cff) also lists this repository as software.
 
+## Licence
 
-
-
-
-
-
-
-
-
+[MIT](LICENSE). The licence keeps the upstream copyright of ShiYu (2025) and
+of Yue Zhao (2024) for the binary spherical quantizer, and adds the
+kronos-next contributors (2026).

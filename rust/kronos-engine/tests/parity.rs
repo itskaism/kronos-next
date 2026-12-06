@@ -1,0 +1,418 @@
+//! Parity of kronos-engine with this repository's Python engine on the pinned checkpoints.
+//!
+//! Golden tensors come from `rust/parity/make_goldens.py` (see `rust/README.md`); the folder is
+//! `KRONOS_GOLDEN_DIR`, or `rust/target/parity-goldens` when that is unset. Each device the goldens
+//! were written for is tested on the same device here. Every comparison prints one line with its
+//! name, shape, maximum absolute difference and tolerance (`cargo test -- --nocapture`).
+//!
+//! Tolerances: token ids, calendar stamps and normalisation statistics must be equal. Float tensors
+//! pass when `|rust - python| <= atol + rtol * |python|` everywhere, with the bounds below; the two
+//! sides run different libtorch builds (the tch-pinned release here, the project's torch in Python).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use kronos_engine::forecast::{normalization, normalize};
+use kronos_engine::sampling::{draw, probabilities};
+use kronos_engine::{
+    calendar, Engine, FixedUniforms, ForecastRequest, SamplingParams, Series, SplitMix64,
+    UniformSource,
+};
+use serde_json::Value;
+use tch::{Device, Kind, Tensor};
+
+/// Normalised-space outputs: tokenizer decode, context, logits.
+const MODEL_ATOL: f64 = 1e-4;
+const MODEL_RTOL: f64 = 1e-5;
+/// Sampling probabilities.
+const PROB_ATOL: f64 = 1e-6;
+/// De-normalised forecast values (prices near 2000, amounts near 3e5).
+const FORECAST_ATOL: f64 = 1e-3;
+const FORECAST_RTOL: f64 = 1e-5;
+
+struct Goldens {
+    root: PathBuf,
+    meta: Value,
+}
+
+fn goldens() -> Goldens {
+    let root = std::env::var_os("KRONOS_GOLDEN_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/parity-goldens"));
+    let meta_path = root.join("meta.json");
+    let text = std::fs::read_to_string(&meta_path).unwrap_or_else(|e| {
+        panic!(
+            "golden tensors not found ({}: {e}); write them first with \
+             `python rust/parity/make_goldens.py --out <dir>` and set KRONOS_GOLDEN_DIR=<dir>",
+            meta_path.display()
+        )
+    });
+    Goldens {
+        root,
+        meta: serde_json::from_str(&text).expect("meta.json parses"),
+    }
+}
+
+impl Goldens {
+    fn tensors(&self, relative: &str) -> HashMap<String, Tensor> {
+        Tensor::read_safetensors(self.root.join(relative))
+            .unwrap_or_else(|e| panic!("{relative}: {e}"))
+            .into_iter()
+            .collect()
+    }
+
+    fn checkpoint(&self, role: &str) -> PathBuf {
+        PathBuf::from(
+            self.meta["checkpoints"][role]["dir"]
+                .as_str()
+                .expect("checkpoint dir"),
+        )
+    }
+
+    /// Devices the goldens cover that this libtorch build can run.
+    fn devices(&self) -> Vec<(String, Device)> {
+        let mut out = Vec::new();
+        for name in self.meta["devices"].as_object().expect("devices").keys() {
+            match name.as_str() {
+                "cpu" => out.push((name.clone(), Device::Cpu)),
+                "cuda" if tch::Cuda::is_available() => out.push((name.clone(), Device::Cuda(0))),
+                "cuda" => println!("skipping cuda goldens: libtorch reports no CUDA device"),
+                other => panic!("unknown golden device {other}"),
+            }
+        }
+        out
+    }
+
+    fn engine(&self, device: Device) -> Engine {
+        let mut engine = Engine::load(
+            &self.checkpoint("model"),
+            &self.checkpoint("tokenizer"),
+            device,
+        )
+        .expect("checkpoints load");
+        engine.max_context = self.meta["max_context"].as_i64().unwrap();
+        engine.clip = self.meta["clip"].as_f64().unwrap() as f32;
+        engine
+    }
+}
+
+struct Comparison {
+    max_abs: f64,
+    pass: bool,
+}
+
+/// Compares on the CPU in float64 and prints one report line.
+fn compare(label: &str, got: &Tensor, want: &Tensor, atol: f64, rtol: f64) -> Comparison {
+    let got = got.to_device(Device::Cpu).to_kind(Kind::Double);
+    let want = want.to_device(Device::Cpu).to_kind(Kind::Double);
+    if got.size() != want.size() {
+        println!("{label}: shape {:?} != {:?} FAIL", got.size(), want.size());
+        return Comparison {
+            max_abs: f64::INFINITY,
+            pass: false,
+        };
+    }
+    let diff = (&got - &want).abs();
+    let max_abs = if diff.numel() == 0 {
+        0.0
+    } else {
+        diff.max().double_value(&[])
+    };
+    let bound = want.abs() * rtol + atol;
+    let pass = diff.le_tensor(&bound).all().int64_value(&[]) == 1 && !max_abs.is_nan();
+    println!(
+        "{label}: shape {:?} max_abs {max_abs:.3e} (atol {atol:.0e}, rtol {rtol:.0e}) {}",
+        want.size(),
+        if pass { "PASS" } else { "FAIL" }
+    );
+    Comparison { max_abs, pass }
+}
+
+fn assert_close(label: &str, got: &Tensor, want: &Tensor, atol: f64, rtol: f64) {
+    let c = compare(label, got, want, atol, rtol);
+    assert!(c.pass, "{label} differs: max_abs {:.3e}", c.max_abs);
+}
+
+fn assert_exact(label: &str, got: &Tensor, want: &Tensor) {
+    assert_close(label, got, want, 0.0, 0.0);
+}
+
+fn bars(g: &Goldens) -> (Vec<[f64; 6]>, Vec<i64>) {
+    let t = g.tensors("bars.safetensors");
+    let values = Vec::<f64>::try_from(&t["values"].view([-1])).unwrap();
+    let rows = values
+        .chunks_exact(6)
+        .map(|r| [r[0], r[1], r[2], r[3], r[4], r[5]])
+        .collect();
+    (rows, Vec::<i64>::try_from(&t["wall_seconds"]).unwrap())
+}
+
+#[test]
+fn components_match_python() {
+    let g = goldens();
+    let (_, wall) = bars(&g);
+    for (name, device) in g.devices() {
+        let _guard = tch::no_grad_guard();
+        let engine = g.engine(device);
+        let t = g.tensors(&format!("{name}/components.safetensors"));
+        let on = |k: &str| t[k].to_device(device);
+        let label = |k: &str| format!("{name} {k}");
+
+        // Calendar stamps from wall-clock seconds against calc_time_stamps.
+        let history = t["x_stamp"].size()[1] as usize;
+        let stamps: Vec<i64> = wall[..history]
+            .iter()
+            .flat_map(|&s| calendar::stamp(s))
+            .collect();
+        let stamps = Tensor::from_slice(&stamps).view([1, history as i64, 5]);
+        assert_exact(&label("x_stamp"), &stamps, &t["x_stamp"]);
+
+        let (s1, s2) = engine.tokenizer.encode(&on("x_norm"));
+        assert_exact(&label("s1_ids"), &s1, &t["s1_ids"]);
+        assert_exact(&label("s2_ids"), &s2, &t["s2_ids"]);
+        let decoded = engine.tokenizer.decode(&on("s1_ids"), &on("s2_ids"));
+        assert_close(
+            &label("decoded"),
+            &decoded,
+            &t["decoded"],
+            MODEL_ATOL,
+            MODEL_RTOL,
+        );
+
+        let (logits, context) =
+            engine
+                .model
+                .decode_s1(&on("s1_ids"), &on("s2_ids"), &on("x_stamp"));
+        assert_close(
+            &label("s1_logits"),
+            &logits,
+            &t["s1_logits"],
+            MODEL_ATOL,
+            MODEL_RTOL,
+        );
+        assert_close(
+            &label("context"),
+            &context,
+            &t["context"],
+            MODEL_ATOL,
+            MODEL_RTOL,
+        );
+        let s2_query = engine.model.decode_s2(&context, &on("s2_query"));
+        assert_close(
+            &label("s2_logits_query"),
+            &s2_query,
+            &t["s2_logits_query"],
+            MODEL_ATOL,
+            MODEL_RTOL,
+        );
+        let s2_full = engine.model.decode_s2(&context, &on("s1_ids"));
+        assert_close(
+            &label("s2_logits_full"),
+            &s2_full,
+            &t["s2_logits_full"],
+            MODEL_ATOL,
+            MODEL_RTOL,
+        );
+
+        // Negative control: one changed context token must fail the logits comparison.
+        let perturbed = on("s1_ids").copy();
+        let _ = perturbed.narrow(1, 200, 1).fill_(17);
+        assert_ne!(
+            t["s1_ids"].int64_value(&[0, 200]),
+            17,
+            "control token must differ"
+        );
+        let (logits, _) = engine
+            .model
+            .decode_s1(&perturbed, &on("s2_ids"), &on("x_stamp"));
+        let control = compare(
+            &label("negative control s1_logits (token 200 changed)"),
+            &logits,
+            &t["s1_logits"],
+            MODEL_ATOL,
+            MODEL_RTOL,
+        );
+        assert!(!control.pass, "a changed token went unnoticed");
+    }
+}
+
+#[test]
+fn sampler_matches_python() {
+    let g = goldens();
+    for (name, device) in g.devices() {
+        let t = g.tensors(&format!("{name}/sampler.safetensors"));
+        let logits = t["logits"].to_device(device);
+        let uniforms = t["uniforms"].to_device(device);
+        for setting in g.meta["sampler_settings"].as_array().unwrap() {
+            let key = setting["name"].as_str().unwrap();
+            let params = SamplingParams {
+                temperature: setting["T"].as_f64().unwrap(),
+                top_k: setting["top_k"].as_i64().unwrap(),
+                top_p: setting["top_p"].as_f64().unwrap(),
+            };
+            let probs = probabilities(&logits, &params);
+            assert_close(
+                &format!("{name} probs_{key}"),
+                &probs,
+                &t[&format!("probs_{key}")],
+                PROB_ATOL,
+                0.0,
+            );
+            let ids = draw(&probs, &uniforms);
+            assert_exact(
+                &format!("{name} ids_{key}"),
+                &ids,
+                &t[&format!("ids_{key}")],
+            );
+        }
+        // Negative control: other uniforms must give other ids.
+        let params = SamplingParams {
+            temperature: 1.0,
+            top_k: 0,
+            top_p: 1.0,
+        };
+        let shifted = (&uniforms + 0.37).fmod(1.0) + 1e-3;
+        let ids = draw(&probabilities(&logits, &params), &shifted);
+        let control = compare(
+            &format!("{name} negative control ids_plain (uniforms shifted)"),
+            &ids,
+            &t["ids_plain"],
+            0.0,
+            0.0,
+        );
+        assert!(!control.pass, "shifted uniforms gave the same ids");
+    }
+}
+
+struct Case {
+    series: Series,
+    request: ForecastRequest,
+    uniforms: Option<Vec<f32>>,
+}
+
+fn case(g: &Goldens, spec: &Value, tensors: &HashMap<String, Tensor>) -> Case {
+    let (values, wall) = bars(g);
+    let history = spec["history"].as_array().unwrap();
+    let (start, end) = (
+        history[0].as_u64().unwrap() as usize,
+        history[1].as_u64().unwrap() as usize,
+    );
+    let pred_len = spec["pred_len"].as_i64().unwrap();
+    let uniforms = (spec["sampler"] == "inverse_cdf")
+        .then(|| Vec::<f32>::try_from(&tensors["uniforms"]).unwrap());
+    Case {
+        series: Series {
+            wall_seconds: wall[start..end].to_vec(),
+            values: values[start..end].to_vec(),
+        },
+        request: ForecastRequest {
+            pred_len,
+            sample_count: spec["sample_count"].as_i64().unwrap(),
+            sampling: SamplingParams {
+                temperature: spec["T"].as_f64().unwrap(),
+                top_k: spec["top_k"].as_i64().unwrap(),
+                top_p: spec["top_p"].as_f64().unwrap(),
+            },
+            future_wall_seconds: wall[end..end + pred_len as usize].to_vec(),
+        },
+        uniforms,
+    }
+}
+
+fn source(case: &Case) -> Box<dyn UniformSource> {
+    match &case.uniforms {
+        Some(u) => Box::new(FixedUniforms::new(u.clone())),
+        // Greedy cases (top_k = 1) do not depend on the uniforms.
+        None => Box::new(SplitMix64::new(0)),
+    }
+}
+
+#[test]
+fn forecasts_match_python() {
+    let g = goldens();
+    for (name, device) in g.devices() {
+        let engine = g.engine(device);
+        for spec in g.meta["devices"][&name]["cases"].as_array().unwrap() {
+            let case_name = spec["name"].as_str().unwrap();
+            let t = g.tensors(&format!("{name}/forecast_{case_name}.safetensors"));
+            let c = case(&g, spec, &t);
+            let label = |k: &str| format!("{name} {case_name} {k}");
+            let (n, h) = (c.request.sample_count, c.request.pred_len);
+
+            // Normalisation: the rows the predictor consumes, float32 statistics, clipped values.
+            let consumed = c.series.values.len().min(engine.max_context as usize);
+            let x: Vec<[f32; 6]> = c.series.values[c.series.values.len() - consumed..]
+                .iter()
+                .map(|r| r.map(|v| v as f32))
+                .collect();
+            let stats = normalization(&x);
+            assert_exact(
+                &label("norm_mean"),
+                &Tensor::from_slice(&stats.mean),
+                &t["norm_mean"],
+            );
+            assert_exact(
+                &label("norm_std"),
+                &Tensor::from_slice(&stats.std),
+                &t["norm_std"],
+            );
+            let x_norm = Tensor::from_slice(&normalize(&x, &stats, engine.clip)).view([
+                1,
+                consumed as i64,
+                6,
+            ]);
+            assert_exact(&label("x_norm"), &x_norm, &t["x_norm"]);
+
+            let mut uniforms = source(&c);
+            let out = engine
+                .forecast(&c.series, &c.request, uniforms.as_mut())
+                .expect("forecast runs");
+            let shape = |v: &[f32], dims: &[i64]| Tensor::from_slice(v).view(dims);
+            let tokens = |v: &[i64]| Tensor::from_slice(v).view([h, n]);
+            assert_exact(
+                &label("s1_tokens"),
+                &tokens(&out.s1_tokens),
+                &t["s1_tokens"],
+            );
+            assert_exact(
+                &label("s2_tokens"),
+                &tokens(&out.s2_tokens),
+                &t["s2_tokens"],
+            );
+            let raw = shape(&out.raw, &[n, h, 6]);
+            assert_close(&label("raw"), &raw, &t["raw"], FORECAST_ATOL, FORECAST_RTOL);
+            let repaired = shape(&out.repaired, &[n, h, 6]);
+            assert_close(
+                &label("repaired"),
+                &repaired,
+                &t["repaired"],
+                FORECAST_ATOL,
+                FORECAST_RTOL,
+            );
+            assert_close(
+                &label("mean"),
+                &shape(&out.mean(), &[h, 6]),
+                &t["mean"],
+                FORECAST_ATOL,
+                FORECAST_RTOL,
+            );
+
+            if case_name == "greedy_400" {
+                // Negative control: the last close 1% higher must fail the comparison.
+                let mut perturbed = c.series.clone();
+                perturbed.values.last_mut().unwrap()[3] *= 1.01;
+                let out = engine
+                    .forecast(&perturbed, &c.request, source(&c).as_mut())
+                    .expect("forecast runs");
+                let control = compare(
+                    &label("negative control raw (last close +1%)"),
+                    &shape(&out.raw, &[n, h, 6]),
+                    &t["raw"],
+                    FORECAST_ATOL,
+                    FORECAST_RTOL,
+                );
+                assert!(!control.pass, "a changed input went unnoticed");
+            }
+        }
+    }
+}

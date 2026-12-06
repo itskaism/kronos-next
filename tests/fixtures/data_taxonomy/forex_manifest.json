@@ -1,0 +1,13 @@
+{
+  "asset_class": "forex",
+  "instrument_id": "EURUSD",
+  "calendar_id": "forex_24x5",
+  "expected_freq": "h",
+  "source": "synthetic_local_fixture",
+  "provenance": "tests/fixtures/data_taxonomy/forex_minimal.csv",
+  "metadata": {
+    "base_currency": "EUR",
+    "quote_currency": "USD",
+    "pair": "EUR/USD"
+  }
+}

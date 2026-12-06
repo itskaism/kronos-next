@@ -1,0 +1,47 @@
+/* Design read: retain the research workspace's Segoe UI, purple identity and
+   white panels. ENERGY 1 / RHYTHM 2 / MOTION 1. Configuration precedes observed
+   progress, validation selection and optional held-out evidence. No animation. */
+.training-workspace p, .training-workspace dd, .training-workspace li, .training-workspace a { overflow-wrap: anywhere; }
+.training-workspace fieldset { min-width: 0; margin: 20px 0 0; padding: 0; border: 0; }
+.training-workspace legend { padding: 0 0 12px; font-size: 1.05rem; font-weight: 600; }
+.training-workspace .training-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 8px 0 16px; }
+.training-workspace .three-columns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.training-workspace .training-grid > *, .training-workspace .training-facts > * { min-width: 0; }
+.training-workspace input { display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 44px; padding: 9px 12px; border: 1px solid #798598; border-radius: 8px; font: inherit; color: #283241; background: #fff; }
+.training-workspace .secondary { color: #503397; background: #fff; border-color: #503397; }
+.training-workspace .secondary:hover { background: #eef0fa; }
+.training-workspace button:disabled, .training-workspace input:disabled { cursor: not-allowed; color: #535e70; background: #edf0f5; border-color: #798598; }
+.training-workspace .training-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.training-workspace .training-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 24px; }
+.training-workspace .training-facts dt { color: #526074; }
+.training-workspace .training-facts dd { margin: 4px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.training-workspace .job-state { font-weight: 600; color: #503397; padding-bottom: 12px; border-bottom: 1px solid #dce1e9; }
+.training-workspace progress { width: 100%; height: 16px; accent-color: #503397; }
+.training-workspace .readiness-list:empty { display: none; }
+.training-workspace .trained-models { list-style: none; margin: 0; padding: 0; }
+.training-workspace .trained-models li { border-top: 1px solid #dce1e9; padding: 16px 0; }
+.training-workspace .trained-models a { display: inline-flex; min-height: 44px; align-items: center; padding: 9px 12px; border: 1px solid #503397; border-radius: 8px; font-weight: 600; }
+.training-workspace .trained-models p { margin: 8px 0; }
+.training-workspace table { min-width: 460px; font-variant-numeric: tabular-nums; }
+.training-workspace .frame-data-table { min-width: 840px; }
+.training-workspace .selection-table { min-width: 860px; }
+.training-workspace .selection-history-table { min-width: 760px; }
+.training-workspace .selection-table td:last-child, .training-workspace .selection-history-table td:last-child { min-width: 210px; overflow-wrap: anywhere; }
+.training-workspace .control-bounds { color: #526074; font-size: .9rem; font-weight: 400; }
+.training-workspace .report-choice { display: flex; align-items: center; gap: 10px; min-height: 44px; width: fit-content; max-width: 100%; cursor: pointer; }
+.training-workspace .report-choice input { width: 20px; height: 20px; min-height: 20px; margin: 0; padding: 0; accent-color: #503397; flex-shrink: 0; }
+.training-workspace fieldset:disabled .report-choice { color: #535e70; cursor: not-allowed; }
+.training-workspace #training-selection { min-width: 0; }
+.training-workspace .timeframe-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.training-workspace .timeframe-choice { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding: 8px; border: 1px solid #798598; border-radius: 8px; cursor: pointer; }
+.training-workspace .timeframe-choice input { display: inline-block; width: 20px; height: 20px; min-height: 20px; margin: 0; padding: 0; accent-color: #503397; flex-shrink: 0; }
+.training-workspace fieldset:disabled .timeframe-choice { color: #535e70; background: #edf0f5; cursor: not-allowed; }
+.training-workspace .model-timeframe-select { display: block; max-width: 360px; margin: 0 0 12px; }
+.training-workspace #training-timeframe-results > section + section { border-top: 1px solid #dce1e9; margin-top: 24px; padding-top: 8px; }
+@media (max-width: 900px) { .training-workspace .three-columns, .training-workspace .training-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) {
+    .training-workspace .training-grid, .training-workspace .training-facts { grid-template-columns: minmax(0, 1fr); }
+    .training-workspace .training-actions { flex-direction: column; }
+    .training-workspace .training-actions button, .training-workspace #training-start { width: 100%; }
+    .training-workspace input { padding-inline: 8px; }
+}

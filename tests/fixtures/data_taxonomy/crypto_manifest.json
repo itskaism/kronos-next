@@ -1,0 +1,13 @@
+{
+  "asset_class": "crypto",
+  "instrument_id": "BTCUSDT",
+  "calendar_id": "crypto_24x7",
+  "expected_freq": "h",
+  "source": "synthetic_local_fixture",
+  "provenance": "tests/fixtures/data_taxonomy/crypto_minimal.csv",
+  "metadata": {
+    "symbol": "BTCUSDT",
+    "venue": "binance",
+    "quote_currency": "USDT"
+  }
+}
