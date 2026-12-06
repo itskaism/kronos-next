@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 from zoneinfo import ZoneInfo
 from kronos_ops.data_contract import load_market_csv, parse_research_timestamps
+from finetune_csv.instrument_contract import declared_instrument
 
 
 FEATURES = ["open", "high", "low", "close", "volume", "amount"]
@@ -24,12 +25,15 @@ def validate_data_contract(contract):
     for key in required:
         if not isinstance(contract.get(key), str) or not contract[key].strip():
             raise ValueError(f"Set data.contract.{key} from the actual feed documentation")
-    if contract["instrument"] != "XAUUSD":
-        raise ValueError("This training contract requires instrument XAUUSD")
-    if contract["market_type"] not in ("otc_spot", "cfd"):
-        raise ValueError("XAUUSD market_type must be otc_spot or cfd, not GC futures")
-    if contract["quote_convention"] not in ("bid", "ask", "mid"):
-        raise ValueError("quote_convention must be bid, ask, or mid from the source")
+    instrument = declared_instrument(contract)
+    if instrument is None:
+        if contract["instrument"] != "XAUUSD":
+            raise ValueError("This training contract requires instrument XAUUSD; use schema_version 2 for another asset")
+        if contract["market_type"] not in ("otc_spot", "cfd"):
+            raise ValueError("XAUUSD market_type must be otc_spot or cfd, not GC futures")
+    quotes = ("bid", "ask", "mid") if instrument is None or instrument.asset_class.value == "forex" else ("bid", "ask", "mid", "trade")
+    if contract["quote_convention"] not in quotes:
+        raise ValueError(f"quote_convention must be one of {quotes} from the source")
     if contract["bar_timestamp"] not in ("open", "close"):
         raise ValueError("bar_timestamp must declare open or close")
     try:
@@ -97,13 +101,17 @@ def load_csv_frame(data_path, contract=None):
     if (np.abs(values) > np.finfo(np.float32).max).any():
         raise ValueError("CSV features exceed float32 range")
     if contract is not None and (values[:, :4] <= 0).any():
-        raise ValueError("XAUUSD OHLC prices must be positive")
+        raise ValueError(f"{contract['instrument']} OHLC prices must be positive")
     if contract is not None and contract["volume"] == "tick_count":
         if (values[:, 4] != np.floor(values[:, 4])).any():
             raise ValueError("tick_count volume must contain integer counts")
     df.attrs["data_contract"] = contract
     df.attrs["absent_features"] = absent
     df.attrs["validation_manifest"] = manifest
+    if contract is not None:
+        instrument = declared_instrument(contract)
+        if instrument is not None:
+            df.attrs["instrument_spec"] = instrument.to_dict()
     return df
 
 

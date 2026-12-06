@@ -236,14 +236,16 @@ class CustomFinetuneConfig:
         
         self._compute_full_paths()
         if self.data_contract is not None:
-            self._validate_xau_inputs()
+            self._validate_contract_inputs()
 
-    def _validate_xau_inputs(self):
+    def _validate_contract_inputs(self):
+        instrument = self.data_contract.get("instrument", "declared instrument") if isinstance(self.data_contract, dict) else "declared instrument"
         if not self.data_path or not os.path.isfile(self.data_path):
-            raise FileNotFoundError("Set data.data_path (KRONOS_XAUUSD_CSV) to an existing user-owned XAUUSD CSV; no bundled market data is supplied")
+            hint = " (KRONOS_XAUUSD_CSV)" if instrument == "XAUUSD" else ""
+            raise FileNotFoundError(f"Set data.data_path{hint} to an existing user-owned {instrument} CSV; no bundled market data is supplied")
         validate_data_contract(self.data_contract)
         if self.split_mode != 'time' or self.train_end_time is None or self.val_end_time is None:
-            raise ValueError("XAUUSD training requires split_mode: time and explicit train_end_time/val_end_time from the available data")
+            raise ValueError(f"{instrument} training requires split_mode: time and explicit train_end_time/val_end_time from the available data")
         for key, path in (("pretrained_tokenizer", self.pretrained_tokenizer_path),
                           ("pretrained_predictor", self.pretrained_predictor_path)):
             if not path or not os.path.isdir(path):
