@@ -114,10 +114,20 @@ upstream revisions, a clean wheel build and install, dependency audits and
 workflow linting.
 
 The `rust` workflow runs when a pull request or a push to `main` changes
-`rust/` or the workflow itself: formatting, the RustSec advisory audit of
+`rust/`, the Python model under `model/`, the checkpoint manifest, the locked
+environment or the workflow itself: formatting, the RustSec advisory audit of
 `rust/Cargo.lock` (exceptions in `rust/deny.toml`), clippy and the unit tests
 against a CPU-only libtorch, then the parity tests against goldens written on
 the same runner.
+
+A few files under `model/` and `kronos_ops/` use reflection, and
+`scripts/verify_security_exceptions.py` pins their SHA-256
+(`_REVIEWED_REFLECTION_FILES`). If you edit one of them, the dependency audit
+and `tests/test_security_exceptions.py` fail with "reviewed reflection file
+hash mismatch" until you replace its hash there. Before you do, check that your
+change adds no new dynamic `getattr`, `importlib`, `inspect`, `vars` or
+`__import__` use; the same script rejects unreviewed reflection in those two
+packages.
 
 ## Licence
 
