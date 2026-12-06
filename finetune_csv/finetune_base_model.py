@@ -67,6 +67,10 @@ class CustomKlineDataset(Dataset):
         
         self._load_and_preprocess_data()
         self._split_data_by_time()
+        # Built once; __getitem__ slices them. Column-major, as the pandas values were: each column is
+        # contiguous, and that decides how the lookback mean and std round.
+        self._features = np.asfortranarray(self.data[self.feature_list].to_numpy().astype(np.float32))
+        self._stamps = np.asfortranarray(self.data[self.time_feature_list].to_numpy().astype(np.float32))
         
         self.n_samples = max(0, len(self.data) - self.window + 1)
         self.cohort_identity = json_digest({'kind': data_type, 'timestamps': [str(t) for t in self.timestamps],
@@ -200,7 +204,7 @@ class CustomKlineDataset(Dataset):
         padding = False
         if isinstance(idx, tuple):
             idx, padding = idx
-        max_start = len(self.data) - self.window
+        max_start = len(self._features) - self.window
         if max_start < 0:
             raise ValueError("Data length insufficient to create samples")
         
@@ -212,10 +216,8 @@ class CustomKlineDataset(Dataset):
         
         end_idx = start_idx + self.window
         
-        window_data = self.data.iloc[start_idx:end_idx]
-        
-        x = window_data[self.feature_list].values.astype(np.float32)
-        x_stamp = window_data[self.time_feature_list].values.astype(np.float32)
+        x = self._features[start_idx:end_idx]
+        x_stamp = self._stamps[start_idx:end_idx].copy(order='F')
         
         # Normalize with statistics from the historical lookback segment only.
         # Using the full window would leak future target information into the
