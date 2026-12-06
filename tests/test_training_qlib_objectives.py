@@ -57,9 +57,11 @@ class PredictorFixture(nn.Module):
         self.logits = nn.Parameter(torch.arange(4, dtype=torch.float32))
         self.head = DualHead(2, 2, 4)
         self.attention_masks = []
+        self.conditioning = []
 
-    def forward(self, first, second, stamps, padding_mask=None):
+    def forward(self, first, second, stamps, padding_mask=None, use_teacher_forcing=False, s1_targets=None):
         self.attention_masks.append(padding_mask)
+        self.conditioning.append((use_teacher_forcing, s1_targets))
         logits = self.logits.expand(*first.shape, 4)
         return logits, logits
 
@@ -173,5 +175,7 @@ def test_validation_scores_only_owned_targets_and_keeps_attention_context(
     if kind == 'predictor':
         assert len(fixture.attention_masks) == 2 + math.ceil(3 / val_batch_size)
         assert all(mask is None for mask in fixture.attention_masks)
+        assert all(not forced for forced, _ in fixture.conditioning[:2])
+        assert all(forced and targets is not None for forced, targets in fixture.conditioning[2:])
     assert math.isfinite(result['best_val_loss'])
     assert result['best_val_loss'] == pytest.approx(expected)

@@ -130,6 +130,8 @@ class ExactResume:
                                      'visible_cuda_devices': torch.cuda.device_count() if device.type == 'cuda' else 0,
                                      'cudnn_deterministic': torch.backends.cudnn.deterministic,
                                      'tf32': torch.backends.cuda.matmul.allow_tf32}}
+        if hasattr(self.model, '_predictor_training_options'):
+            self.identity['predictor_training_options'] = self.model._predictor_training_options
         # JSON normalization also rejects unsupported config values and NaN.
         self.identity = json.loads(json.dumps(self.identity, sort_keys=True, allow_nan=False))
         self.identity_hash = json_digest(self.identity)

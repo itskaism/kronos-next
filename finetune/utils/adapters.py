@@ -58,6 +58,8 @@ def export_inference(model, path):
     model = unwrap(model)
     if not hasattr(model, '_adapter_lineage'):
         model.save_pretrained(path)
+        if hasattr(model, '_predictor_training_options'):
+            ExactResume._json(Path(path) / 'training_options.json', model._predictor_training_options)
         return
     merged = copy.deepcopy(model).cpu()
     adapters = {}
@@ -78,3 +80,5 @@ def export_inference(model, path):
     lineage = dict(model._adapter_lineage, adapter_file_sha256=file_digest(Path(path) / 'adapter.safetensors'),
                    training_state_sha256=state_digest(model), merged_state_sha256=state_digest(merged))
     ExactResume._json(Path(path) / 'adapter_lineage.json', lineage)
+    if hasattr(model, '_predictor_training_options'):
+        ExactResume._json(Path(path) / 'training_options.json', model._predictor_training_options)

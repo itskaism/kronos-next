@@ -27,6 +27,7 @@ from finetune.utils.training_utils import (
 )
 from finetune.utils.exact_resume import ExactResume, qlib_cli_config
 from finetune.utils.adapters import inject_adapters, export_inference
+from finetune.utils.predictor_options import bind_predictor_options, predictor_forward
 
 
 def create_dataloaders(config: dict, rank: int, world_size: int):
@@ -70,6 +71,8 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
     The main training and validation loop for the predictor.
     """
     start_time = time.time()
+    s1_conditioning = bind_predictor_options(model, config)
+    tokenizer.eval().requires_grad_(False)
     if rank == 0:
         effective_bs = config['batch_size'] * world_size
         print(f"Effective BATCHSIZE per GPU: {config['batch_size']}, Total: {effective_bs}")
@@ -118,7 +121,8 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
             token_out = [token_seq_0[:, 1:], token_seq_1[:, 1:]]
 
             # Forward pass and loss calculation
-            logits = model(token_in[0], token_in[1], batch_x_stamp[:, :-1, :])
+            logits = predictor_forward(model, token_in[0], token_in[1], batch_x_stamp[:, :-1, :],
+                                       token_out[0], policy=s1_conditioning)
             loss, s1_loss, s2_loss = model.module.head.compute_loss(
                 logits[0], logits[1], token_out[0], token_out[1],
                 padding_mask=loss_exclude[:, 1:],
@@ -164,7 +168,8 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
                 token_in = [token_seq_0[:, :-1], token_seq_1[:, :-1]]
                 token_out = [token_seq_0[:, 1:], token_seq_1[:, 1:]]
 
-                logits = model(token_in[0], token_in[1], batch_x_stamp[:, :-1, :])
+                logits = predictor_forward(model, token_in[0], token_in[1], batch_x_stamp[:, :-1, :],
+                                           token_out[0], policy='teacher_forced')
                 owned_targets = (~loss_exclude[:, 1:]).sum().item()
                 # Padding ranks still execute the DDP forward collective.
                 if owned_targets == 0:

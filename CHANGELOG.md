@@ -10,6 +10,14 @@ repository.
 
 ## [Unreleased]
 
+### Added
+
+- Explicit sampled or teacher-forced S1 predictor training policy for CSV and Qlib, recorded in recovery identities and inference export metadata.
+
+### Changed
+
+- All predictor validation token CE uses true S1 targets. Historical sampled-S1 validation scores are not comparable; existing predictor training checkpoints require a new run with the recorded objective policy.
+
 ## [0.1.0] - 2026-12-06
 
 ### Added
