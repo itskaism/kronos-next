@@ -30,8 +30,9 @@ def _positive_integer(value, name: str) -> int:
 
 
 def largest_sample_count(predictor, history: int, pred_len: int) -> int:
-    """Most sample paths one request for one series may draw inside both request bounds."""
-    context = predictor.max_context
+    """Most paths within both bounds, accounting only for the history the predictor consumes."""
+    context = _positive_integer(predictor.max_context, "max_context")
+    history = min(_positive_integer(history, "history"), context)
     kronos._validate_request(1, history, pred_len, 1, context, 1.0, 0, 1.0)  # the predictor's own refusal
 
     def fits(samples: int) -> bool:
