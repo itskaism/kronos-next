@@ -125,12 +125,18 @@ def export_inference(model, path):
 
 
 def _export_training_options(training_model, exported_model, path):
+    from kronos_ops.state_identity import constructor_config_digest
     options = dict(training_model._predictor_training_options)
     if options.get('tokenizer_state_sha256'):
+        if not options.get('tokenizer_config_sha256'):
+            raise ValueError('Export requires binding the frozen tokenizer constructor configuration')
         options['checkpoint_pairing'] = {
-            'schema_version': 1, 'digest_algorithm': 'named_tensors_sha256_v1',
+            'schema_version': 2, 'digest_algorithm': 'named_tensors_sha256_v1',
             'model_state_sha256': state_digest(exported_model),
             'tokenizer_state_sha256': options['tokenizer_state_sha256'],
+            'config_digest_algorithm': 'constructor_config_sha256_v1',
+            'model_config_sha256': constructor_config_digest(exported_model),
+            'tokenizer_config_sha256': options['tokenizer_config_sha256'],
         }
     if hasattr(training_model, '_adapter_lineage'):
         options['adapter_lineage'] = dict(training_model._adapter_lineage)

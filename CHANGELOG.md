@@ -10,6 +10,8 @@ repository.
 
 ## [Unreleased]
 
+- Bind predictor exports and exact-resume lineage to tokenizer and predictor constructor configurations in schema-2 checkpoint pairing, including options absent from named tensor state.
+
 ### Added
 
 - Trained predictor exports bind exact frozen tokenizer and exported model state hashes, including merged LoRA weights, in versioned pairing metadata.
@@ -21,6 +23,10 @@ repository.
 ### Changed
 
 - All predictor validation token CE uses true S1 targets. Historical sampled-S1 validation scores are not comparable; existing predictor training checkpoints require a new run with the recorded objective policy.
+
+### Fixed
+
+- Chunked forecasting sizes requests from the history actually consumed by the predictor, capped at `max_context`. Older rows no longer reduce chunk capacity or cause false workspace/token-slot rejections. Corrected chunk partitions can change sampled paths for the same seed on long inputs.
 
 ## [0.1.0] - 2026-12-06
 

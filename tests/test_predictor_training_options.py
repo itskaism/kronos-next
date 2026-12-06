@@ -11,6 +11,7 @@ from finetune.utils.adapters import export_inference
 from finetune.utils.exact_resume import ExactResume, file_digest
 from finetune.utils.predictor_options import bind_predictor_options, bind_frozen_tokenizer, predictor_forward, resolve_s1_conditioning
 from finetune.utils.predictor_options import encode_frozen, predictor_autocast, resolve_predictor_precision, validate_predictor_precision
+from kronos_ops.state_identity import constructor_config_digest, state_digest
 from tests.test_core_numerics import tiny_pair
 
 
@@ -100,6 +101,28 @@ def test_objective_is_bound_to_resume_and_export(tmp_path):
     assert options['tokenizer_precision'] == options['validation_precision'] == 'fp32'
     assert options['checkpoint_pairing']['tokenizer_state_sha256'] == options['tokenizer_state_sha256']
     assert options['checkpoint_pairing']['digest_algorithm'] == 'named_tensors_sha256_v1'
+    assert options['checkpoint_pairing']['schema_version'] == 2
+    assert options['checkpoint_pairing']['model_config_sha256'] == constructor_config_digest(model)
+    assert options['checkpoint_pairing']['tokenizer_config_sha256'] == options['tokenizer_config_sha256']
+    assert options['checkpoint_pairing']['config_digest_algorithm'] == 'constructor_config_sha256_v1'
+
+
+def test_pairing_binds_configuration_when_weight_shapes_and_values_match():
+    model, tokenizer = tiny_pair(dropout=0.)
+    other_model = type(model)(**dict(model._hub_mixin_config, token_dropout_p=.1))
+    other_tokenizer = type(tokenizer)(**dict(tokenizer._hub_mixin_config, ffn_dropout_p=.1))
+    other_model.load_state_dict(model.state_dict())
+    other_tokenizer.load_state_dict(tokenizer.state_dict())
+    assert state_digest(model) == state_digest(other_model)
+    assert state_digest(tokenizer) == state_digest(other_tokenizer)
+    for predictor, encoder in ((model, tokenizer), (other_model, other_tokenizer)):
+        bind_predictor_options(predictor, {})
+        bind_frozen_tokenizer(predictor, encoder.eval().requires_grad_(False))
+    options, other = model._predictor_training_options, other_model._predictor_training_options
+    assert options['initial_predictor_state_sha256'] == other['initial_predictor_state_sha256']
+    assert options['tokenizer_state_sha256'] == other['tokenizer_state_sha256']
+    assert options['initial_predictor_config_sha256'] != other['initial_predictor_config_sha256']
+    assert options['tokenizer_config_sha256'] != other['tokenizer_config_sha256']
 
 
 @pytest.mark.parametrize('value', ['fp16', 'auto', None, True, 16])

@@ -92,11 +92,19 @@ algebra; real-data comparisons are still required to choose a target set.
 
 ## Exact exported tokenizer pairing
 
-Predictor training binds the full frozen tokenizer state and initial predictor
-state, not only compatible token dimensions. Exports add a versioned
+Predictor training binds the full frozen tokenizer state, initial predictor
+state and both constructor configurations. Exports add a schema-2
 `checkpoint_pairing` object to `training_options.json`, with the SHA-256 of the
-actual exported predictor (merged weights for LoRA) and the frozen tokenizer.
+actual exported predictor (merged weights for LoRA) and the frozen tokenizer,
+plus the constructor-configuration digest for each. Constructor options such as
+dropout probabilities are not represented by named tensor state; changing
+those probabilities changes training even when the tensor bytes are identical.
 The `named_tensors_sha256_v1` recipe is the existing exact-resume state digest:
-sorted state names, dtype/shape identity and contiguous tensor bytes. LoRA
+sorted state names, dtype/shape identity and contiguous tensor bytes. The
+`constructor_config_sha256_v1` recipe hashes compact sorted JSON containing the
+native class name and the Hugging Face mixin's captured constructor arguments
+and defaults; JSON normalizes tuples and lists. These identities are also part
+of exact-resume training options. Schema-1 sidecars from earlier exports bind
+only named tensor state and retain that weaker, explicit meaning. LoRA
 exports retain base lineage and resolved adapter targets as well. Ordinary
 upstream checkpoints without a training sidecar remain valid inputs.
