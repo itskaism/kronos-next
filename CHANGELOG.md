@@ -22,6 +22,7 @@ repository.
 ### Fixed
 
 - Chunked forecasting sizes requests from the history actually consumed by the predictor, capped at `max_context`. Older rows no longer reduce chunk capacity or cause false workspace/token-slot rejections. Corrected chunk partitions can change sampled paths for the same seed on long inputs.
+- Rust CLI: CSV timestamps with impossible dates (February 30 rolled into March), nonzero fractional seconds (truncated) or a nonzero UTC offset (dropped) are now rejected with an error; a file must use one clock (naive, or UTC marked `Z`/`+00:00`), UTC output keeps its `Z`, and timestamp extension checks for overflow. Files with such timestamps that ran before now fail.
 
 ## [0.1.0] - 2026-12-06
 

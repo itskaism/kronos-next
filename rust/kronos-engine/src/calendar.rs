@@ -1,8 +1,21 @@
 //! Calendar stamps as `calc_time_stamps` computes them from pandas timestamps.
 //!
-//! Timestamps are given as wall-clock seconds: the local date and time of the bar, counted as if it
-//! were UTC. pandas also reads the fields of a timezone-aware timestamp from its local wall clock, so
-//! a caller converts to the wall clock first and drops the offset.
+//! The engine takes wall-clock seconds. The text parser accepts timezone-naive or UTC timestamps
+//! at whole-second precision. Other offsets are rejected: dropping them or converting them to UTC
+//! silently changes either the instant or the calendar features read by the Python reference.
+
+/// Timezone contract of a parsed timestamp. A series must use one kind consistently.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClockKind {
+    Naive,
+    Utc,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ParsedTimestamp {
+    pub wall_seconds: i64,
+    pub clock_kind: ClockKind,
+}
 
 /// `[minute, hour, weekday (Monday = 0), day of month, month]` of a wall-clock time.
 pub fn stamp(wall_seconds: i64) -> [i64; 5] {
@@ -47,9 +60,10 @@ pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
-/// Parses `YYYY-MM-DD`, `YYYY-MM-DD HH:MM[:SS[.fff]]` or the same with `T`, ignoring any trailing
-/// UTC offset or `Z`: the result is wall-clock seconds.
-pub fn parse_wall_clock(text: &str) -> Option<i64> {
+/// Parses a Gregorian date or `YYYY-MM-DD[ T]HH:MM[:SS[.000...]]`, with optional `Z` or
+/// `+00:00`. Nonzero offsets, leap seconds, fractional seconds and malformed suffixes are rejected.
+/// Zero fractions are accepted because they can be represented without losing precision.
+pub fn parse_timestamp(text: &str) -> Option<ParsedTimestamp> {
     let text = text.trim();
     let number = |s: &str| -> Option<i64> {
         if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
@@ -57,31 +71,75 @@ pub fn parse_wall_clock(text: &str) -> Option<i64> {
         }
         s.parse().ok()
     };
-    let (date, time) = match text.find([' ', 'T']) {
-        Some(i) => (&text[..i], &text[i + 1..]),
-        None => (text, ""),
+    if !text.is_ascii() || text.len() < 10 || &text[4..5] != "-" || &text[7..8] != "-" {
+        return None;
+    }
+    let (year, month, day) = (
+        number(&text[..4])?,
+        number(&text[5..7])?,
+        number(&text[8..10])?,
+    );
+    if year == 0 || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    if civil_from_days(days) != (year, month, day) {
+        return None;
+    }
+    if text.len() == 10 {
+        return Some(ParsedTimestamp {
+            wall_seconds: days * 86_400,
+            clock_kind: ClockKind::Naive,
+        });
+    }
+    if !matches!(text.as_bytes()[10], b' ' | b'T') {
+        return None;
+    }
+    let time = &text[11..];
+    let (clock, clock_kind) = if let Some(clock) = time.strip_suffix('Z') {
+        (clock, ClockKind::Utc)
+    } else if let Some(clock) = time.strip_suffix("+00:00") {
+        (clock, ClockKind::Utc)
+    } else {
+        (time, ClockKind::Naive)
     };
-    let mut parts = date.split('-');
-    let year = number(parts.next()?)?;
-    let month = number(parts.next()?)?;
-    let day = number(parts.next()?)?;
-    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    let clock = time.find(['+', '-', 'Z']).map_or(time, |i| &time[..i]);
     let mut fields = clock.split(':');
-    let hour = fields
-        .next()
-        .filter(|s| !s.is_empty())
-        .map_or(Some(0), number)?;
-    let minute = fields.next().map_or(Some(0), number)?;
-    let second = fields
-        .next()
-        .map_or(Some(0), |s| number(s.split('.').next().unwrap_or("")))?;
-    if fields.next().is_some() || hour > 23 || minute > 59 || second > 60 {
+    let (hour, minute) = (fields.next()?, fields.next()?);
+    if hour.len() != 2 || minute.len() != 2 {
         return None;
     }
-    Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second)
+    let second = match fields.next() {
+        None => 0,
+        Some(value) => {
+            let mut parts = value.split('.');
+            let seconds = parts.next()?;
+            if seconds.len() != 2 {
+                return None;
+            }
+            if let Some(fraction) = parts.next() {
+                if fraction.is_empty() || !fraction.bytes().all(|b| b == b'0') {
+                    return None;
+                }
+            }
+            if parts.next().is_some() {
+                return None;
+            }
+            number(seconds)?
+        }
+    };
+    let (hour, minute) = (number(hour)?, number(minute)?);
+    if fields.next().is_some() || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    Some(ParsedTimestamp {
+        wall_seconds: days * 86_400 + hour * 3_600 + minute * 60 + second,
+        clock_kind,
+    })
+}
+
+/// Convenience wrapper for callers that already enforce a consistent timezone contract.
+pub fn parse_wall_clock(text: &str) -> Option<i64> {
+    parse_timestamp(text).map(|parsed| parsed.wall_seconds)
 }
 
 #[cfg(test)]
@@ -114,5 +172,49 @@ mod tests {
             assert_eq!(parse_wall_clock(bad), None, "{bad}");
         }
         assert_eq!(parse_wall_clock("2024-01-02"), Some(19_724 * 86_400));
+    }
+
+    #[test]
+    fn rejects_dates_that_would_roll_into_another_month() {
+        for bad in [
+            "2023-02-29",
+            "1900-02-29",
+            "2024-02-30",
+            "2024-04-31",
+            "0000-01-01",
+        ] {
+            assert_eq!(parse_timestamp(bad), None, "{bad}");
+        }
+        assert!(parse_timestamp("2000-02-29").is_some());
+    }
+
+    #[test]
+    fn distinguishes_utc_and_naive_without_losing_precision() {
+        let naive = parse_timestamp("2024-01-02T03:04:05").unwrap();
+        assert_eq!(naive.clock_kind, ClockKind::Naive);
+        for text in ["2024-01-02T03:04:05Z", "2024-01-02 03:04:05.000+00:00"] {
+            let utc = parse_timestamp(text).unwrap();
+            assert_eq!(utc.clock_kind, ClockKind::Utc);
+            assert_eq!(utc.wall_seconds, naive.wall_seconds);
+        }
+        for bad in [
+            "2024-01-02T03:04:05+07:00",
+            "2024-01-02T03:04:05-05:00",
+            "2024-01-02T03:04:05-00:00",
+            "2024-01-02T03:04:05Zjunk",
+            "2024-01-02T03:04:05+00:00junk",
+            "2024-01-02T03:04:05.001",
+            "2024-01-02T03:04:05.",
+            "2024-01-02T03:04:60",
+            "2024-01-02T",
+            "2024-01-02T3:04:05",
+            "2024-1-02",
+            "2024-01-02T03:04:05.00.0",
+            "2024-01-02T03:04:05+garbage",
+            "2024-01-02Z",
+            "🕒2024-01-02",
+        ] {
+            assert_eq!(parse_timestamp(bad), None, "{bad}");
+        }
     }
 }

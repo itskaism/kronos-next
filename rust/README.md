@@ -60,7 +60,7 @@ kernel tool at an early stage.
 | `ForecastResult`: quantiles, per-path statistics, checks, metadata and provenance hashes | Only raw paths, repaired paths, the mean over paths, the sampled token ids and the normalisation statistics. |
 | Chunked path generation (`kronos_ops/forecast_chunks.py`) | Not ported. |
 | ONNX backend | Not ported; this engine runs libtorch only. |
-| pandas inputs with timezones | The engine takes wall-clock seconds; the CLI reads a CSV and ignores a UTC offset after the time. |
+| pandas inputs with timezones | The engine takes wall-clock seconds. The CLI accepts consistently naive or UTC whole-second timestamps; other offsets and mixed clocks are rejected. |
 | Python bindings | None yet. |
 | Other checkpoints (Kronos-mini, Kronos-base) | Not tested. |
 | Fine-tuning | Out of scope: training stays in PyTorch. |
@@ -141,6 +141,15 @@ The CSV needs a header with a timestamp column (`timestamps`, `timestamp`, `date
 `N` rows as history; later rows only supply the forecast timestamps, and beyond the file they
 continue with the last spacing (or `--step-seconds`). The output is the mean over the repaired
 paths; `--paths-out` writes every raw path. `kronos-rs --help` lists all options.
+
+CSV timestamps must be valid Gregorian dates (`YYYY-MM-DD`) or date-times with a space or `T`
+and `HH:MM[:SS]`. All rows must use the same clock: either timezone-naive, or UTC marked with
+`Z`/`+00:00`. UTC outputs keep a `Z` suffix. The parser rejects nonzero offsets, mixed naive/UTC
+rows, leap seconds, invalid dates such as February 30, and nonzero fractional seconds. Zero-only
+fractions are accepted without precision loss. Convert the entire dataset to the intended calendar
+before inference if another timezone is required; silently discarding an offset changes timestamp
+meaning, and silently converting to UTC changes the Python reference's local calendar features.
+Timestamp extrapolation still uses a fixed step; it does not supply an exchange holiday calendar.
 
 The checkpoint folders are those of the local Hugging Face cache (for example the snapshot folders
 of `NeoQuasar/Kronos-small` and `NeoQuasar/Kronos-Tokenizer-base` at the revisions of
