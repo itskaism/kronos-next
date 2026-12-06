@@ -72,15 +72,27 @@ per length and CUDA graphs are the next candidates.
 
 ## Known dependency advisories
 
-`tch` 0.24.0 depends on `zip` 0.6.6, which has two published advisories
-(GHSA-8hxf-qr8p-62x4 and GHSA-m665-v7pm-7grj, fixed in `zip` 9.0.0 and 9.0.5). `tch` uses `zip`
-only to read and write `.npz` archives (`tensor/npy.rs`), and `torch-sys` uses it only to unpack a
-libtorch download behind the `download-libtorch` feature, which this workspace does not enable.
-`kronos-engine` and `kronos-rs` never open a zip archive: they read `config.json`,
-`model.safetensors` and a CSV. The advisories therefore do not apply to what this engine parses,
-but the vulnerable code is linked. A program that calls `tch`'s `.npz` functions itself on
-untrusted files is exposed. The dependency goes away when the engine moves to a `tch` release
-built on a fixed `zip`.
+`tch` 0.24.0 depends on `zip` 0.6.6, and `zip`'s default features bring in `zstd-safe` 5.0.2.
+The RustSec database lists seven advisories for them:
+
+| Crate | Advisory | GitHub alias |
+|---|---|---|
+| `zip` 0.6.6 | RUSTSEC-2026-0367 | GHSA-vv5m-jxxh-4627 |
+| `zip` 0.6.6 | RUSTSEC-2026-0368 | GHSA-4v9h-p7m9-rh26 |
+| `zip` 0.6.6 | RUSTSEC-2026-0369 | GHSA-4684-h2q9-2vcp |
+| `zip` 0.6.6 | RUSTSEC-2026-0429 | GHSA-q7v9-x93c-xqv3 |
+| `zip` 0.6.6 | RUSTSEC-2026-0545 | GHSA-8hxf-qr8p-62x4 |
+| `zip` 0.6.6 | RUSTSEC-2026-0548 | GHSA-m665-v7pm-7grj |
+| `zstd-safe` 5.0.2 | RUSTSEC-2026-0403 | none |
+
+`tch` uses `zip` only to read and write `.npz` archives (`tensor/npy.rs`), and `torch-sys` uses it
+only to unpack a libtorch download behind the `download-libtorch` feature, which this workspace
+does not enable. `kronos-engine` and `kronos-rs` never open a zip archive: they read
+`config.json`, `model.safetensors` and a CSV. The advisories therefore do not apply to what this
+engine parses, but the vulnerable code is linked. A program that calls `tch`'s `.npz` functions
+itself on untrusted files is exposed. CI accepts exactly these seven in `rust/deny.toml` and fails
+on any other. The dependency goes away when the engine moves to a `tch` release built on a fixed
+`zip`.
 
 ## Build
 
@@ -104,9 +116,10 @@ unset LIBTORCH_USE_PYTORCH
 `LIBTORCH` names the folder that holds libtorch's `lib/` and `include/`. Leave
 `LIBTORCH_USE_PYTORCH` unset: with it, `torch-sys` asks the `python3` on `PATH` for its torch, which
 is usually not 2.11.0. The build scripts add libtorch's `lib/` to the runtime search path of the
-binaries and tests, and keep `libtorch_cuda` linked so that libtorch registers its CUDA kernels; no
-`LD_LIBRARY_PATH` is needed. A CPU-only libtorch also builds in principle (CUDA is then simply not
-available); that variant was not tried here.
+binaries and tests, and keep `libtorch_cuda` linked when libtorch has it, so that libtorch
+registers its CUDA kernels; no `LD_LIBRARY_PATH` is needed. A CPU-only libtorch
+(`pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu`) builds and passes
+the unit tests and the CPU parity tests; CI uses it. `rust/rust-toolchain.toml` pins Rust 1.96.0.
 
 ```bash
 cd rust
