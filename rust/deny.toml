@@ -1,0 +1,26 @@
+# cargo-deny configuration for the Rust workspace; CI runs `cargo deny --locked check advisories`.
+
+[advisories]
+# Accepted advisories, by RustSec id (GHSA alias in the comment). tch 0.24.0 pins zip ^0.6, and zip
+# 0.6.6 brings zstd-safe 5.0.2 through its default zstd feature. tch uses zip only to read and write
+# .npz archives, torch-sys only to unpack a libtorch download behind its download-libtorch feature;
+# kronos-engine and kronos-rs use neither (they read config.json, model.safetensors and a CSV).
+# Tracked in repository issue 19; remove these entries when tch moves to a fixed zip. Any advisory
+# not listed here fails the check.
+ignore = [
+    # zip 0.6.6, GHSA-vv5m-jxxh-4627: SUID/SGID bits kept on extraction.
+    { id = "RUSTSEC-2026-0367", reason = "zip reachable only through tch's .npz reader or torch-sys download-libtorch, neither used here (issue 19)" },
+    # zip 0.6.6, GHSA-4v9h-p7m9-rh26: ZipArchive::extract writes symlinks pointing outside the destination.
+    { id = "RUSTSEC-2026-0368", reason = "zip reachable only through tch's .npz reader or torch-sys download-libtorch, neither used here (issue 19)" },
+    # zip 0.6.6, GHSA-4684-h2q9-2vcp: extraction applies permissions through symlinks.
+    { id = "RUSTSEC-2026-0369", reason = "zip reachable only through tch's .npz reader or torch-sys download-libtorch, neither used here (issue 19)" },
+    # zip 0.6.6, GHSA-q7v9-x93c-xqv3: ZipArchive::extract aborts on a symlink entry with a large size.
+    { id = "RUSTSEC-2026-0429", reason = "zip reachable only through tch's .npz reader or torch-sys download-libtorch, neither used here (issue 19)" },
+    # zip 0.6.6, GHSA-8hxf-qr8p-62x4: AES entries returned without checking their authentication code.
+    { id = "RUSTSEC-2026-0545", reason = "zip reachable only through tch's .npz reader or torch-sys download-libtorch, neither used here (issue 19)" },
+    # zip 0.6.6, GHSA-m665-v7pm-7grj: ZipStreamReader trusts local-header names.
+    { id = "RUSTSEC-2026-0548", reason = "zip reachable only through tch's .npz reader or torch-sys download-libtorch, neither used here (issue 19)" },
+    # zstd-safe 5.0.2 (via zip's zstd feature), no GHSA alias: uninitialised memory after a failed
+    # streaming decompression of a legacy frame.
+    { id = "RUSTSEC-2026-0403", reason = "zstd reachable only through zip, itself only through tch's .npz reader or torch-sys download-libtorch, neither used here (issue 19)" },
+]

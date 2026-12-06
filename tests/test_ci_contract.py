@@ -27,6 +27,17 @@ APPROVED_ACTIONS = {
     "astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78",
     "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
 }
+# RustSec advisories accepted in rust/deny.toml: zip 0.6.6 and zstd-safe 5.0.2, both pulled in
+# by tch 0.24.0 and reachable only through paths the engine does not use (repository issue 19).
+ACCEPTED_RUST_ADVISORIES = {
+    "RUSTSEC-2026-0367",
+    "RUSTSEC-2026-0368",
+    "RUSTSEC-2026-0369",
+    "RUSTSEC-2026-0403",
+    "RUSTSEC-2026-0429",
+    "RUSTSEC-2026-0545",
+    "RUSTSEC-2026-0548",
+}
 
 
 def _workflow(path: Path = WORKFLOW) -> dict:
@@ -491,3 +502,21 @@ def test_rust_parity_regenerates_goldens_from_the_verified_snapshot() -> None:
     assert compare["run"] == (
         "cargo test --release --locked --test parity -- --nocapture --test-threads=1"
     )
+
+
+def test_rust_advisories_are_audited_with_exactly_the_accepted_exceptions() -> None:
+    steps = _rust_steps("rust-checks")
+    audit = steps["Audit Cargo.lock against the RustSec advisories"]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", audit["env"]["CARGO_DENY_VERSION"])
+    assert re.fullmatch(r"[0-9a-f]{64}", audit["env"]["CARGO_DENY_SHA256"])
+    assert '| sha256sum --check -' in audit["run"]
+    assert 'cargo-deny" --locked check advisories' in audit["run"]
+    assert _step_index("rust-checks", "Check formatting") < _step_index(
+        "rust-checks", "Audit Cargo.lock against the RustSec advisories"
+    )
+    deny = tomllib.loads((ROOT / "rust" / "deny.toml").read_text(encoding="utf-8"))
+    ignored = deny["advisories"]["ignore"]
+    assert {entry["id"] for entry in ignored} == ACCEPTED_RUST_ADVISORIES
+    assert len(ignored) == len(ACCEPTED_RUST_ADVISORIES)
+    for entry in ignored:
+        assert "issue 19" in entry["reason"], entry["id"]
