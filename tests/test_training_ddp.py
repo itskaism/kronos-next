@@ -73,8 +73,17 @@ class FixturePredictor(nn.Module):
         self.projection = nn.Linear(4, 8)
         self.head = FixtureHead()
 
-    def forward(self, first, second, stamps):
+    def forward(self, first, second, stamps, use_teacher_forcing=False, s1_targets=None):
         logits = self.projection(self.embedding(first) + self.embedding(second))
+        if use_teacher_forcing:
+            assert s1_targets is not None and s1_targets.shape == first.shape
+            assert s1_targets.dtype == first.dtype
+            assert torch.equal(s1_targets[:, :-1], first[:, 1:])
+            # Make the diagnostic genuinely depend on the supplied true S1;
+            # simply accepting unused kwargs would not test its objective.
+            conditional = self.projection(self.embedding(first) + self.embedding(s1_targets))
+            return logits, conditional
+        assert s1_targets is None
         return logits, logits
 
     def save_pretrained(self, path):
@@ -85,6 +94,21 @@ class FixturePredictor(nn.Module):
 class FixtureEncoder(nn.Module):
     def encode(self, x, half):
         return x[:, :, 0].long() % 8, x[:, :, 1].long() % 8
+
+
+def test_predictor_fixture_exercises_true_s1_validation_objective():
+    model = FixturePredictor().eval()
+    first = torch.tensor([[0, 1, 2], [3, 4, 5]])
+    second = torch.zeros_like(first)
+    targets = torch.tensor([[1, 2, 3], [4, 5, 6]])
+    ordinary = model(first, second, None)
+    forced = model(first, second, None, use_teacher_forcing=True, s1_targets=targets)
+    assert torch.equal(ordinary[0], forced[0])
+    assert not torch.equal(ordinary[1], forced[1])
+    expected = model.projection(model.embedding(first) + model.embedding(targets))
+    assert torch.equal(forced[1], expected)
+    with pytest.raises(AssertionError):
+        model(first, second, None, use_teacher_forcing=True, s1_targets=first)
 
 
 class FixtureTokenizer(nn.Module):
@@ -223,7 +247,8 @@ def _run_rank(rank, rendezvous, output_dir, kind, val_size, target_mask_scenario
         with torch.no_grad():
             if kind == 'predictor':
                 first, second = FixtureEncoder().encode(val_x, half=True)
-                logits = model(first[:, :-1], second[:, :-1], None)
+                logits = model(first[:, :-1], second[:, :-1], None,
+                               use_teacher_forcing=True, s1_targets=first[:, 1:])
                 expected_val = model.head.compute_loss(*logits, first[:, 1:], second[:, 1:])[0]
             else:
                 (_, reconstruction), _, _, _ = model(val_x)
