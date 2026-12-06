@@ -32,3 +32,29 @@ origins. Report all declared seeds and compare with untouched pretrained weights
 and persistence (or the target's stronger baseline). Deterministic likelihood
 is not evidence of forecasting improvement. No quality or speed improvement is
 claimed by introducing this option.
+
+## Predictor precision
+
+`predictor_precision: fp32` remains the default. `bf16` enables CUDA autocast
+for predictor training forward and loss only. It requires native BF16 support
+on the selected CUDA device and fails before data loading if unavailable;
+there is no emulation or CPU fallback.
+
+```yaml
+training:
+  s1_conditioning: sampled
+  predictor_precision: bf16
+```
+
+Model parameters and AdamW state remain FP32. The frozen tokenizer runs in FP32
+outside autocast: small numerical changes around binary quantizer boundaries
+can change token identities. Validation token CE and forecast rollouts remain
+FP32 so a candidate is assessed with the ordinary inference arithmetic.
+BF16 does not use an FP16 gradient scaler. Exact resume binds the resolved
+precision policy; changing precision requires a new experiment.
+
+Measure optimizer-step latency, peak VRAM and throughput on the actual GPU,
+along with finite gradients, later forecast metrics and pause/resume behavior.
+The CUDA test is skipped on machines without native BF16. CPU objective tests
+and capability-rejection tests are not GPU performance evidence. No speed or
+accuracy improvement is asserted without those measurements.

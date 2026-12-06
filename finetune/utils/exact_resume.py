@@ -77,7 +77,7 @@ _OPERATIONAL = {'resume_from', 'checkpoint_interval', 'stop_after_step', 'save_p
                 'use_comet', 'comet_config', 'comet_tag', 'comet_name', 'experiment_description', 'experiment_name', 'exp_name'}
 # Options added after exact resume shipped are bound only when they differ from the
 # value that reproduces earlier training, so runs started without them still resume.
-_LEGACY_DEFAULTS = {'s1_conditioning': 'sampled'}
+_LEGACY_DEFAULTS = {'s1_conditioning': 'sampled', 'predictor_precision': 'fp32'}
 
 
 def read_checkpoint_manifest(directory):

@@ -27,7 +27,7 @@ from finetune.utils.training_utils import (
 )
 from finetune.utils.exact_resume import ExactResume, qlib_cli_config
 from finetune.utils.adapters import inject_adapters, export_inference
-from finetune.utils.predictor_options import bind_predictor_options, predictor_forward
+from finetune.utils.predictor_options import bind_predictor_options, predictor_forward, predictor_autocast, encode_frozen
 
 
 def create_dataloaders(config: dict, rank: int, world_size: int):
@@ -72,7 +72,8 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
     """
     start_time = time.time()
     s1_conditioning = bind_predictor_options(model, config)
-    tokenizer.eval().requires_grad_(False)
+    tokenizer.float().eval().requires_grad_(False)
+    precision = config['predictor_precision']
     if rank == 0:
         effective_bs = config['batch_size'] * world_size
         print(f"Effective BATCHSIZE per GPU: {config['batch_size']}, Total: {effective_bs}")
@@ -113,20 +114,20 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
             loss_exclude = loss_exclude.to(device, non_blocking=True)
 
             # Tokenize input data on-the-fly
-            with torch.no_grad():
-                token_seq_0, token_seq_1 = tokenizer.encode(batch_x, half=True)
+            token_seq_0, token_seq_1 = encode_frozen(tokenizer, batch_x)
 
             # Prepare inputs and targets for the language model
             token_in = [token_seq_0[:, :-1], token_seq_1[:, :-1]]
             token_out = [token_seq_0[:, 1:], token_seq_1[:, 1:]]
 
             # Forward pass and loss calculation
-            logits = predictor_forward(model, token_in[0], token_in[1], batch_x_stamp[:, :-1, :],
-                                       token_out[0], policy=s1_conditioning)
-            loss, s1_loss, s2_loss = model.module.head.compute_loss(
-                logits[0], logits[1], token_out[0], token_out[1],
-                padding_mask=loss_exclude[:, 1:],
-            )
+            with predictor_autocast(device, precision):
+                logits = predictor_forward(model, token_in[0], token_in[1], batch_x_stamp[:, :-1, :],
+                                           token_out[0], policy=s1_conditioning)
+                loss, s1_loss, s2_loss = model.module.head.compute_loss(
+                    logits[0], logits[1], token_out[0], token_out[1],
+                    padding_mask=loss_exclude[:, 1:],
+                )
 
             # Backward pass and optimization
             optimizer.zero_grad()
@@ -164,7 +165,7 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
                 batch_x_stamp = batch_x_stamp.to(device, non_blocking=True)
                 loss_exclude = loss_exclude.to(device, non_blocking=True)
 
-                token_seq_0, token_seq_1 = tokenizer.encode(batch_x, half=True)
+                token_seq_0, token_seq_1 = encode_frozen(tokenizer, batch_x)
                 token_in = [token_seq_0[:, :-1], token_seq_1[:, :-1]]
                 token_out = [token_seq_0[:, 1:], token_seq_1[:, 1:]]
 

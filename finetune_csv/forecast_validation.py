@@ -23,6 +23,7 @@ import torch.distributed as dist
 from finetune.utils.exact_resume import ExactResume, json_digest, rng_state, restore_rng, state_digest, unwrap
 from model import KronosPredictor
 from model.forecast import ForecastResult
+from finetune.utils.predictor_options import encode_frozen
 from model.kronos import max_forecast_batch
 from .preprocessing import FEATURES, load_managed_ohlc
 
@@ -71,7 +72,7 @@ def deterministic_ce(model, tokenizer, loader, device):
     with isolated_validation(model, tokenizer):
         for x, stamps, excluded in loader:
             x, stamps, excluded = (value.to(device, non_blocking=True) for value in (x, stamps, excluded))
-            first, second = tokenizer.encode(x, half=True)
+            first, second = encode_frozen(tokenizer, x)
             logits = model(first[:, :-1], second[:, :-1], stamps[:, :-1],
                            use_teacher_forcing=True, s1_targets=first[:, 1:])
             owned = int((~excluded[:, 1:]).sum().item())
