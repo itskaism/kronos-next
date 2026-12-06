@@ -7,6 +7,7 @@ import torch
 from finetune.utils.adapters import LowRankLinear, export_inference, inject_adapters, resolve_adapter_filters
 from finetune.utils.exact_resume import state_digest
 from finetune.utils.predictor_options import bind_predictor_options, bind_frozen_tokenizer
+from kronos_ops.state_identity import constructor_config_digest
 from model import Kronos
 
 
@@ -62,6 +63,9 @@ def test_explicit_modules_and_layers_select_only_declared_weights_and_merge(tmp_
     options = json.loads((tmp_path / 'training_options.json').read_text())
     assert options['checkpoint_pairing']['model_state_sha256'] == state_digest(merged)
     assert options['checkpoint_pairing']['tokenizer_state_sha256'] == state_digest(tokenizer)
+    assert options['checkpoint_pairing']['model_config_sha256'] == constructor_config_digest(merged)
+    assert options['checkpoint_pairing']['tokenizer_config_sha256'] == constructor_config_digest(tokenizer)
+    assert options['checkpoint_pairing']['schema_version'] == 2
     assert options['initial_predictor_state_sha256'] == original
 
 
