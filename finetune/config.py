@@ -72,6 +72,8 @@ class Config:
         self.persistent_workers = False
         self.adapter_rank = 0  # Predictor-only LoRA; zero retains full fine-tuning.
         self.adapter_alpha = 1.0
+        self.adapter_targets = None  # None retains all historical projection/FFN targets.
+        self.adapter_layers = None  # Or a list of zero-based transformer block indices.
 
         # AdamW optimizer parameters.
         self.adam_beta1 = 0.9
