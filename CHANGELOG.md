@@ -14,6 +14,7 @@ repository.
 
 ### Added
 
+- Exact-window token caches also bind tokenizer constructor configuration and reject changed non-tensor module settings while allowing normal RoPE table growth.
 - Optional bounded exact-window-batch tokenizer cache with immutable-state checks, cloned outputs and visible hit/miss counters.
 - Trained predictor exports bind exact frozen tokenizer and exported model state hashes, including merged LoRA weights, in versioned pairing metadata.
 - Configurable LoRA target projections and transformer blocks, validated before mutation and recorded with the resolved target paths in adapter lineage.

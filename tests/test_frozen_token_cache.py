@@ -51,7 +51,7 @@ def test_values_batch_shape_and_source_normalization_are_bound():
         assert memo.identity_sha256 != other.identity_sha256
 
 
-@pytest.mark.parametrize('mutation', ['copy', 'data', 'train', 'unfreeze'])
+@pytest.mark.parametrize('mutation', ['copy', 'data', 'train', 'unfreeze', 'config', 'attention'])
 def test_changed_tokenizer_is_rejected_before_serving_cached_tokens(mutation):
     memo = cache()
     values = torch.randn(2, 5, 6)
@@ -64,11 +64,25 @@ def test_changed_tokenizer_is_rejected_before_serving_cached_tokens(mutation):
         parameter.data.add_(.01)
     elif mutation == 'train':
         memo.tokenizer.train()
-    else:
+    elif mutation == 'unfreeze':
         parameter.requires_grad_(True)
+    elif mutation == 'config':
+        memo.tokenizer._hub_mixin_config['ffn_dropout_p'] = .1
+    else:
+        memo.tokenizer.encoder[0].self_attn.n_heads = 2
     with pytest.raises(ValueError, match='tokenizer'):
         memo.encode(values)
     assert memo.stats()['hits'] == 0
+
+
+def test_growing_normal_rope_tables_does_not_invalidate_fixed_configuration():
+    memo = cache(budget=4096)
+    short = torch.randn(2, 3, 6)
+    expected = memo.encode(short)
+    memo.encode(torch.randn(2, 8, 6))
+    actual = memo.encode(short)
+    assert all(torch.equal(left, right) for left, right in zip(actual, expected))
+    assert memo.stats()['hits'] == 1 and memo.stats()['misses'] == 2
 
 
 def test_byte_budget_and_lru_entry_limit_are_enforced():
