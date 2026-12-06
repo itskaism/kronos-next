@@ -7,6 +7,7 @@ from finetune_csv.preprocessing import validate_data_contract
 from kronos_ops.checkpoint_pairing import published_pair_problem
 from finetune.utils.predictor_options import resolve_s1_conditioning, resolve_predictor_precision
 from finetune.utils.adapters import resolve_adapter_filters
+from finetune.utils.token_cache import resolve_token_cache
 
 
 DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "configs", "config_xauusd.yaml")
@@ -195,6 +196,7 @@ class CustomFinetuneConfig:
         self.predictor_learning_rate = training_config.get('predictor_learning_rate', 4e-5)
         self.s1_conditioning = resolve_s1_conditioning(training_config)
         self.predictor_precision = resolve_predictor_precision(training_config)
+        self.token_cache_max_bytes, self.token_cache_max_entries = resolve_token_cache(training_config)
         self.adam_beta1 = training_config.get('adam_beta1', 0.9)
         self.adam_beta2 = training_config.get('adam_beta2', 0.95)
         self.adam_weight_decay = training_config.get('adam_weight_decay', 0.1)
@@ -321,6 +323,8 @@ class CustomFinetuneConfig:
             'predictor_learning_rate': self.predictor_learning_rate,
             's1_conditioning': self.s1_conditioning,
             'predictor_precision': self.predictor_precision,
+            'token_cache_max_bytes': self.token_cache_max_bytes,
+            'token_cache_max_entries': self.token_cache_max_entries,
             'tokenizer_learning_rate': self.tokenizer_learning_rate,
             'adam_beta1': self.adam_beta1,
             'adam_beta2': self.adam_beta2,

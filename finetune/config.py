@@ -61,6 +61,8 @@ class Config:
         self.predictor_learning_rate = 4e-5
         self.s1_conditioning = 'sampled'  # Or teacher_forced; validation CE always uses true S1.
         self.predictor_precision = 'fp32'  # Opt-in bf16 autocast requires native CUDA support.
+        self.token_cache_max_bytes = 0  # Optional per-process CPU token-payload budget.
+        self.token_cache_max_entries = 128
 
         # Gradient accumulation to simulate a larger batch size.
         self.accumulation_steps = 1

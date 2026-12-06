@@ -33,6 +33,7 @@ except ImportError:  # Support package-style imports in tests/tools.
 from finetune_csv.multitimeframe import EPOCH_SEED_STRIDE
 from finetune.utils.predictor_options import bind_predictor_options, predictor_forward, predictor_autocast, encode_frozen
 from finetune.utils.predictor_options import bind_frozen_tokenizer
+from finetune.utils.token_cache import build_token_cache, cached_encode
 
 
 class CustomKlineDataset(Dataset):
@@ -409,6 +410,7 @@ def train_model(model, tokenizer, device, config, save_dir, logger, *, progress_
     bind_frozen_tokenizer(model, tokenizer)
     precision = config.predictor_precision
     train_loader, val_loader, train_dataset, val_dataset, train_sampler, val_sampler = create_dataloaders(config)
+    token_cache = build_token_cache(tokenizer, config, (train_dataset, val_dataset))
     selection = None
     if (getattr(config, 'multitimeframe_manifest', None) or {}).get('schema_version') == 3:
         from finetune_csv.forecast_validation import ForecastSelection, deterministic_ce, rank_zero_call
@@ -476,7 +478,7 @@ def train_model(model, tokenizer, device, config, save_dir, logger, *, progress_
             batch_x = batch_x.to(device, non_blocking=True)
             batch_x_stamp = batch_x_stamp.to(device, non_blocking=True)
             
-            token_seq_0, token_seq_1 = encode_frozen(tokenizer, batch_x)
+            token_seq_0, token_seq_1 = cached_encode(tokenizer, batch_x, token_cache)
             
             token_in = [token_seq_0[:, :-1], token_seq_1[:, :-1]]
             token_out = [token_seq_0[:, 1:], token_seq_1[:, 1:]]
@@ -541,7 +543,7 @@ def train_model(model, tokenizer, device, config, save_dir, logger, *, progress_
         if selection is not None:
             validation_error = None
             try:
-                val_loss, val_targets, timeframe_losses = deterministic_ce(model, tokenizer, val_loader, device)
+                val_loss, val_targets, timeframe_losses = deterministic_ce(model, tokenizer, val_loader, device, token_cache=token_cache)
             except Exception as exc:
                 validation_error = exc
             recovery._collective_error(validation_error)
@@ -552,7 +554,7 @@ def train_model(model, tokenizer, device, config, save_dir, logger, *, progress_
                 batch_x_stamp = batch_x_stamp.to(device, non_blocking=True)
                 loss_exclude = loss_exclude.to(device, non_blocking=True)
                 
-                token_seq_0, token_seq_1 = encode_frozen(tokenizer, batch_x)
+                token_seq_0, token_seq_1 = cached_encode(tokenizer, batch_x, token_cache)
                 token_in = [token_seq_0[:, :-1], token_seq_1[:, :-1]]
                 token_out = [token_seq_0[:, 1:], token_seq_1[:, 1:]]
                 
@@ -624,6 +626,7 @@ def train_model(model, tokenizer, device, config, save_dir, logger, *, progress_
         if recovery.boundary(epoch + 1, 0, batch_idx_global, best_val_loss,
                              {'train_loss': avg_train_loss, 'validation_loss': avg_val_loss,
                               'validation_loss_by_timeframe': validation_loss_by_timeframe,
+                              **({'token_cache': token_cache.stats()} if token_cache is not None else {}),
                               **({'forecast_selection': selection.report} if selection is not None else {})},
                              epoch_end=True):
             return best_val_loss

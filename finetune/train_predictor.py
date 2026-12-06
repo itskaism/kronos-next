@@ -29,6 +29,7 @@ from finetune.utils.exact_resume import ExactResume, qlib_cli_config
 from finetune.utils.adapters import inject_adapters, export_inference
 from finetune.utils.predictor_options import bind_predictor_options, predictor_forward, predictor_autocast, encode_frozen
 from finetune.utils.predictor_options import bind_frozen_tokenizer
+from finetune.utils.token_cache import build_token_cache, cached_encode
 
 
 def create_dataloaders(config: dict, rank: int, world_size: int):
@@ -81,6 +82,7 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
         print(f"Effective BATCHSIZE per GPU: {config['batch_size']}, Total: {effective_bs}")
 
     train_loader, val_loader, train_dataset, valid_dataset = create_dataloaders(config, rank, world_size)
+    token_cache = build_token_cache(tokenizer, config, (train_dataset, valid_dataset))
 
     optimizer = torch.optim.AdamW(
         (p for p in model.parameters() if p.requires_grad),
@@ -116,7 +118,7 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
             loss_exclude = loss_exclude.to(device, non_blocking=True)
 
             # Tokenize input data on-the-fly
-            token_seq_0, token_seq_1 = encode_frozen(tokenizer, batch_x)
+            token_seq_0, token_seq_1 = cached_encode(tokenizer, batch_x, token_cache)
 
             # Prepare inputs and targets for the language model
             token_in = [token_seq_0[:, :-1], token_seq_1[:, :-1]]
@@ -167,7 +169,7 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
                 batch_x_stamp = batch_x_stamp.to(device, non_blocking=True)
                 loss_exclude = loss_exclude.to(device, non_blocking=True)
 
-                token_seq_0, token_seq_1 = encode_frozen(tokenizer, batch_x)
+                token_seq_0, token_seq_1 = cached_encode(tokenizer, batch_x, token_cache)
                 token_in = [token_seq_0[:, :-1], token_seq_1[:, :-1]]
                 token_out = [token_seq_0[:, 1:], token_seq_1[:, 1:]]
 
@@ -212,9 +214,12 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
         best = torch.tensor(best_val_loss, dtype=torch.float64, device=device)
         dist.broadcast(best, src=0)
         best_val_loss = best.item()
-        recovery.boundary(epoch_idx + 1, 0, batch_idx_global, best_val_loss, epoch_end=True)
+        recovery.boundary(epoch_idx + 1, 0, batch_idx_global, best_val_loss,
+                          {'token_cache': token_cache.stats()} if token_cache is not None else {}, epoch_end=True)
 
     dt_result['best_val_loss'] = best_val_loss
+    if token_cache is not None:
+        dt_result['token_cache'] = token_cache.stats()
     return dt_result
 
 

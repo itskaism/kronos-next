@@ -90,6 +90,37 @@ attention-plus-FFN) after fixing the data/selection protocol. More trainable
 parameters are not evidence of a better forecast. Merge tests check inference
 algebra; real-data comparisons are still required to choose a target set.
 
+## Exact frozen-tokenizer cache
+
+`token_cache_max_bytes: 0` disables caching by default. A positive value enables
+an in-memory, per-process LRU cache of frozen tokenizer outputs, limited by both
+CPU token payload bytes and `token_cache_max_entries` (default 128, maximum 4096).
+This is most relevant to repeated deterministic validation batches; shuffled
+training batches may have few hits.
+
+```yaml
+training:
+  token_cache_max_bytes: 67108864  # 64 MiB of retained CPU token tensors per rank
+  token_cache_max_entries: 128
+```
+
+The unit is the **entire exact normalized window batch**, including row order,
+shape, strides and device. Keys bind source/cohort hashes, lookback/clip policy,
+tokenizer weights/architecture and runtime arithmetic. Global one-token-per-bar
+caching is invalid because normalization depends on each lookback. Reusing a
+cached window under a different batch shape is also deliberately avoided.
+
+Cached outputs are cloned before returning them. Changing tokenizer weights,
+dtype, training mode or gradient ownership fails before serving an entry. Each
+lookup verifies a full tokenizer state hash, including writes that bypass tensor
+version counters. This and copying normalized inputs to CPU have a real cost;
+measure end-to-end runtime and hit/miss counters before enabling the cache for
+a study. The budget covers retained token tensors, not model weights, Python
+metadata or temporary hashing/encoding buffers; the entry cap bounds metadata
+growth. Cache entries are never written to disk and are rebuilt after resume.
+Epoch-end recovery metrics include cache counters. The cache is an optional
+engineering experiment, not a reported speedup.
+
 ## Exact exported tokenizer pairing
 
 Predictor training binds the full frozen tokenizer state and initial predictor
