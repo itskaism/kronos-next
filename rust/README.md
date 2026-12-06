@@ -62,6 +62,18 @@ The GPU loop is limited by per-operation launch overhead rather than arithmetic:
 most of the time of ten paths (measured below). Fusing the rotary step, caching rotary tables per
 length, a KV cache and CUDA graphs are the next candidates.
 
+## Known dependency advisories
+
+`tch` 0.24.0 depends on `zip` 0.6.6, which has two published advisories
+(GHSA-8hxf-qr8p-62x4 and GHSA-m665-v7pm-7grj, fixed in `zip` 9.0.0 and 9.0.5). `tch` uses `zip`
+only to read and write `.npz` archives (`tensor/npy.rs`), and `torch-sys` uses it only to unpack a
+libtorch download behind the `download-libtorch` feature, which this workspace does not enable.
+`kronos-engine` and `kronos-rs` never open a zip archive: they read `config.json`,
+`model.safetensors` and a CSV. The advisories therefore do not apply to what this engine parses,
+but the vulnerable code is linked. A program that calls `tch`'s `.npz` functions itself on
+untrusted files is exposed. The dependency goes away when the engine moves to a `tch` release
+built on a fixed `zip`.
+
 ## Build
 
 Requirements:
