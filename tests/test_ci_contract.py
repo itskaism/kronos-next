@@ -393,10 +393,11 @@ def _step_index(job_name: str, name: str) -> int:
     return list(_rust_steps(job_name)).index(name)
 
 
-def test_rust_workflow_runs_only_for_rust_changes_on_main_and_pull_requests() -> None:
+def test_rust_workflow_runs_for_rust_and_reference_changes_on_main_and_pull_requests() -> None:
     workflow = _workflow(RUST_WORKFLOW)
     triggers = _workflow_triggers(workflow)
-    paths = ["rust/**", ".github/workflows/rust.yml"]
+    paths = ["rust/**", "model/**", "evidence/checkpoint-manifest.json", "pyproject.toml", "uv.lock",
+             ".github/workflows/rust.yml"]
     assert triggers == {
         "push": {"branches": ["main"], "paths": paths},
         "pull_request": {"paths": paths},

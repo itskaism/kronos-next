@@ -1,15 +1,25 @@
 name: rust
 
+# The parity job compares the engine with the Python reference, so changes to the Python model, the
+# pinned checkpoints or the locked environment run this workflow as well.
 on:
   push:
     branches:
       - main
     paths:
       - "rust/**"
+      - "model/**"
+      - "evidence/checkpoint-manifest.json"
+      - "pyproject.toml"
+      - "uv.lock"
       - ".github/workflows/rust.yml"
   pull_request:
     paths:
       - "rust/**"
+      - "model/**"
+      - "evidence/checkpoint-manifest.json"
+      - "pyproject.toml"
+      - "uv.lock"
       - ".github/workflows/rust.yml"
 
 permissions:
