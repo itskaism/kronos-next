@@ -10,6 +10,7 @@ import json
 
 import torch
 
+from kronos_ops.state_identity import constructor_config_digest
 from .exact_resume import architecture_identity, json_digest, state_digest
 from .predictor_options import encode_frozen
 
@@ -30,6 +31,17 @@ def _versions(tokenizer):
                  for name, value in tokenizer.state_dict(keep_vars=True).items())
 
 
+def _stable_architecture(tokenizer):
+    architecture = architecture_identity(tokenizer)
+    for module in architecture:
+        # RoPE table allocation grows during ordinary encoding; its current
+        # cached length is runtime bookkeeping rather than token semantics.
+        if module['type'] == 'model.module.RotaryPositionalEmbedding':
+            for name in ('seq_len_cached', 'cos_cached', 'sin_cached', 'signed_sin_cached'):
+                module['settings'].pop(name, None)
+    return architecture
+
+
 class FrozenTokenCache:
     """Per-process exact-batch cache, refusing a changed or trainable tokenizer."""
 
@@ -40,9 +52,10 @@ class FrozenTokenCache:
         self._validate_frozen()
         self._versions = _versions(tokenizer)
         self.identity = {
-            'schema': 1, 'unit': 'exact_normalized_window_batch',
+            'schema': 2, 'unit': 'exact_normalized_window_batch',
             'tokenizer_state_sha256': state_digest(tokenizer),
-            'tokenizer_architecture': architecture_identity(tokenizer),
+            'tokenizer_config_sha256': constructor_config_digest(tokenizer),
+            'tokenizer_architecture': _stable_architecture(tokenizer),
             'normalization_and_sources': identity,
             'torch': str(torch.__version__), 'cuda': torch.version.cuda,
             'tokenizer_precision': 'fp32',
@@ -63,6 +76,9 @@ class FrozenTokenCache:
 
     def encode(self, values):
         self._validate_frozen()
+        if (constructor_config_digest(self.tokenizer) != self.identity['tokenizer_config_sha256']
+                or _stable_architecture(self.tokenizer) != self.identity['tokenizer_architecture']):
+            raise ValueError('Frozen tokenizer configuration changed; discard its token cache')
         if _versions(self.tokenizer) != self._versions:
             raise ValueError('Frozen tokenizer state changed; discard its token cache')
         # Tensor versions catch normal writes; the digest also catches .data

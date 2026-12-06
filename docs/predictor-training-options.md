@@ -121,6 +121,11 @@ growth. Cache entries are never written to disk and are rebuilt after resume.
 Epoch-end recovery metrics include cache counters. The cache is an optional
 engineering experiment, not a reported speedup.
 
+Each lookup also checks the captured constructor configuration and stable module
+settings, so non-tensor attention/configuration changes cannot serve stale
+tokens. Normal RoPE table growth is permitted; its allocation-length counter
+does not change the tokenizer's semantics.
+
 ## Exact exported tokenizer pairing
 
 Predictor training binds the full frozen tokenizer state, initial predictor

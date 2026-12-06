@@ -14,6 +14,7 @@ repository.
 
 ### Added
 
+- Exact-window token caches also bind tokenizer constructor configuration and reject changed non-tensor module settings while allowing normal RoPE table growth.
 - Finite paired predictor ablation manifests and an append-only trial ledger that retains every seed, failed/missing trial and hashed evidence artifact without automatic winner or quality claims.
 - Optional bounded exact-window-batch tokenizer cache with immutable-state checks, cloned outputs and visible hit/miss counters.
 - Trained predictor exports bind exact frozen tokenizer and exported model state hashes, including merged LoRA weights, in versioned pairing metadata.
