@@ -1,0 +1,96 @@
+name: Rust parity
+
+on:
+  pull_request:
+    paths:
+      - "rust/**"
+      - "model/**"
+      - "evidence/checkpoint-manifest.json"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/rust.yml"
+  push:
+    branches: [main]
+    paths:
+      - "rust/**"
+      - "model/**"
+      - "evidence/checkpoint-manifest.json"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/rust.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpu-parity:
+    name: Rust / libtorch 2.11 CPU
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      HF_HOME: ${{ github.workspace }}/.cache/rust-huggingface
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/rust/target
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: 0.11.21
+          enable-cache: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install 1.96.0 --profile minimal --component rustfmt,clippy
+      - name: Recreate the Python reference environment
+        run: uv sync --python 3.12 --frozen --all-extras
+      - name: Install the separate CPU libtorch ABI required by tch
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/torch211"
+          uv pip install --python "$RUNNER_TEMP/torch211/bin/python" torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu
+          "$RUNNER_TEMP/torch211/bin/python" -c 'import os,pathlib,torch; print("LIBTORCH=" + str(pathlib.Path(torch.__file__).parent), file=open(os.environ["GITHUB_ENV"], "a"))'
+      - name: Check formatting and warnings
+        working-directory: rust
+        run: |
+          cargo +1.96.0 fmt --all -- --check
+          cargo +1.96.0 clippy --locked --lib --bins -j 2 -- -D warnings
+      - name: Run library and CLI unit tests
+        working-directory: rust
+        run: cargo +1.96.0 test --locked --lib --bins -j 2
+      - name: Verify the pinned checkpoint snapshot
+        run: >-
+          .venv/bin/python scripts/verify_checkpoint_manifest.py
+          --manifest evidence/checkpoint-manifest.json
+          --output "$RUNNER_TEMP/rust-checkpoint-verification.json"
+          --snapshot-dir "$RUNNER_TEMP/rust-checkpoint-snapshot"
+      - name: Generate reference tensors from verified checkpoint bytes
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: >-
+          .venv/bin/python scripts/run_network_isolated.py --
+          .venv/bin/python rust/parity/make_goldens.py --devices cpu
+          --model-dir "$RUNNER_TEMP/rust-checkpoint-snapshot/checkpoint"
+          --tokenizer-dir "$RUNNER_TEMP/rust-checkpoint-snapshot/tokenizer"
+          --out "$RUNNER_TEMP/rust-parity-goldens"
+      - name: Compare Rust with Python golden tensors
+        working-directory: rust
+        env:
+          KRONOS_GOLDEN_DIR: ${{ runner.temp }}/rust-parity-goldens
+        run: cargo +1.96.0 test --locked --test parity -j 2 -- --test-threads=1
+      - name: Upload verification metadata
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rust-checkpoint-verification
+          path: ${{ runner.temp }}/rust-checkpoint-verification.json
+          if-no-files-found: error
+          retention-days: 7

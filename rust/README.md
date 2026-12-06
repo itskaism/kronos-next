@@ -136,6 +136,13 @@ of `NeoQuasar/Kronos-small` and `NeoQuasar/Kronos-Tokenizer-base` at the revisio
 
 ## Parity tests
 
+`.github/workflows/rust.yml` runs the CPU library/CLI tests, formatting and Clippy,
+then generates reference tensors from an independently verified temporary
+checkpoint snapshot and compares Rust against them. It uses Rust 1.96.0 and a
+separate CPU-only torch 2.11.0 installation for the `tch` ABI; the Python reference
+keeps the repository's frozen dependency lock. Only the verification receipt is
+uploaded, not model weights. CUDA remains a separately executed device check.
+
 1. Write the golden tensors with the project environment (CPU, and CUDA when available). The script
    reads the pinned checkpoint revisions from the local Hugging Face cache only and checks the
    SHA-256 of `config.json` and `model.safetensors` against the manifest:

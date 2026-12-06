@@ -10,6 +10,9 @@ repository.
 
 ## [Unreleased]
 
+- Add Rust CPU CI for the pinned libtorch ABI, library/CLI tests, formatting/Clippy and
+  Python-golden parity generated from verified temporary checkpoint snapshots.
+
 - Reject invalid Gregorian dates, lossy subsecond timestamps and unsupported timezone offsets in
   the Rust CSV interface. Require one naive/UTC clock per file, preserve UTC in forecast CSVs,
   and check timestamp-extension overflow instead of silently dropping timestamp information.
