@@ -35,9 +35,17 @@ def request_inputs():
                 pred_len=HORIZON, verbose=False)
 
 
-def workspace(predictor, samples):
+def workspace(predictor, samples, history=HISTORY):
     return kronos.forecast_workspace_bytes(predictor.model, predictor.tokenizer, batch=1, sample_count=samples,
-                                           max_context=CONTEXT, history=HISTORY)
+                                           max_context=CONTEXT, history=history)
+
+
+@pytest.fixture()
+def long_request_inputs(request_inputs):
+    frame = pd.concat([request_inputs["df"]] * 4, ignore_index=True)
+    index = pd.date_range("2021-03-01", periods=len(frame) + HORIZON, freq="h")
+    return dict(request_inputs, df=frame, x_timestamp=pd.Series(index[:len(frame)]),
+                y_timestamp=pd.Series(index[len(frame):]))
 
 
 @pytest.fixture()
@@ -95,6 +103,42 @@ def test_a_request_that_fits_one_call_is_exactly_forecast(predictor, request_inp
     assert "chunks" not in chunked.metadata["sampling"]
 
 
+@pytest.mark.parametrize("samples", [3, 7])
+def test_long_history_uses_the_same_chunks_as_its_consumed_context(predictor, long_request_inputs, monkeypatch, samples):
+    monkeypatch.setattr(kronos, "FORECAST_WORKSPACE_BOUND", workspace(predictor, 3, history=CONTEXT))
+    actual = forecast_in_chunks(predictor, sample_count=samples, seed=4, **long_request_inputs)
+    tail_inputs = dict(long_request_inputs, df=long_request_inputs["df"].iloc[-CONTEXT:],
+                       x_timestamp=long_request_inputs["x_timestamp"].iloc[-CONTEXT:])
+    expected = forecast_in_chunks(predictor, sample_count=samples, seed=4, **tail_inputs)
+    assert np.array_equal(actual.raw_paths, expected.raw_paths)
+    assert np.array_equal(actual.repaired_paths, expected.repaired_paths)
+    assert actual.metadata == expected.metadata
+    if samples == 3:
+        direct = predictor.forecast(sample_count=samples, seed=4, **long_request_inputs)
+        assert np.array_equal(actual.raw_paths, direct.raw_paths)
+        assert actual.metadata == direct.metadata
+        assert "chunks" not in actual.metadata["sampling"]
+    else:
+        assert [chunk["sample_count"] for chunk in actual.metadata["sampling"]["chunks"]] == [3, 3, 1]
+
+
+def test_chunking_still_validates_timestamps_outside_the_consumed_context(predictor, long_request_inputs):
+    long_request_inputs["x_timestamp"].iloc[0] = long_request_inputs["x_timestamp"].iloc[1]
+    with pytest.raises(ValueError, match="Timestamps must be finite, unique and increasing"):
+        forecast_in_chunks(predictor, sample_count=3, seed=4, **long_request_inputs)
+
+
+@pytest.mark.parametrize("history", [0, -1, True, 2.5, 100.5, "100"])
+def test_history_is_validated_before_limiting_it_to_context(predictor, history):
+    with pytest.raises(ValueError, match="history must be a positive integer"):
+        largest_sample_count(predictor, history, HORIZON)
+
+
+def test_a_truly_oversized_horizon_is_still_refused(predictor):
+    with pytest.raises(ValueError, match="token-slot allocation bound"):
+        largest_sample_count(predictor, history=2_000_001, pred_len=2_000_000)
+
+
 def test_chunk_size_lowers_the_paths_per_call_and_never_raises_them(predictor, request_inputs, three_paths_per_call):
     smaller = forecast_in_chunks(predictor, sample_count=4, seed=2, chunk_size=2, **request_inputs)
     assert [chunk["sample_count"] for chunk in smaller.metadata["sampling"]["chunks"]] == [2, 2]
@@ -116,8 +160,9 @@ def test_the_joined_forecast_is_accepted_by_the_receipt_builder(predictor, reque
 
 
 @pytest.mark.parametrize("name,width,layers,expected", [("Kronos-small", 512, 8, 42), ("Kronos-base", 832, 12, 19)])
-def test_the_real_bound_gives_the_published_models_these_paths_per_call(name, width, layers, expected):
+@pytest.mark.parametrize("history", [512, 100_000, 200_000, 2_000_001])
+def test_the_real_bound_gives_the_published_models_these_paths_per_call(name, width, layers, expected, history):
     """Sizes from the pinned checkpoints' config.json; Kronos-Tokenizer-base has d_model 256."""
     shaped = SimpleNamespace(model=SimpleNamespace(d_model=width, n_layers=layers),
                              tokenizer=SimpleNamespace(d_model=256), max_context=512)
-    assert largest_sample_count(shaped, history=512, pred_len=120) == expected, name
+    assert largest_sample_count(shaped, history=history, pred_len=120) == expected, name
