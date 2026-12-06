@@ -314,6 +314,7 @@ fn case(g: &Goldens, spec: &Value, tensors: &HashMap<String, Tensor>) -> Case {
                 top_p: spec["top_p"].as_f64().unwrap(),
             },
             future_wall_seconds: wall[end..end + pred_len as usize].to_vec(),
+            use_cache: false,
         },
         uniforms,
     }
