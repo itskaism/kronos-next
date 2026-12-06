@@ -206,6 +206,13 @@ pinned setup (`python scripts/bench_forecast.py --help`). Requests are
 bounded before tensor allocation; vendor workspace is not a guaranteed part
 of that estimate.
 
+For more paths than one request permits, use
+`kronos_ops.forecast_chunks.forecast_in_chunks`. Its capacity calculation uses
+at most `max_context` history rows, just like `forecast`; older rows do not
+reduce the paths per chunk. The complete input still undergoes the predictor's
+timestamp and length checks. Changing the chunk partition can change the sampled
+paths even with the same request seed.
+
 For the optional ONNX backend see [ONNX inference](onnx.md); for the
 evaluation helpers in `kronos_ops` see
 [Data and evaluation integrity](data-integrity.md).
