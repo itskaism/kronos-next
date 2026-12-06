@@ -36,6 +36,14 @@ kernel tool at an early stage.
   float32 normalisation (mean and population std reproduce numpy's pairwise float32 sums), clipping,
   the autoregressive loop with the sliding window, decoding, de-normalisation, per-path candle repair
   and the mean over paths. Missing `volume` and `amount` are imputed as in Python.
+- The KV cache of `use_cache=True` (`decode_s1_cached`), off by default as in Python
+  (`ForecastRequest::use_cache`, `--use-cache` in `kronos-rs forecast` and `bench`). Per layer, the
+  keys and values rotated at their absolute positions are kept in request-local buffers of
+  `max_context` positions, and so is the normed context. The first step prefills the history window
+  of the series once, with causal attention, and repeats it to every path; each later step appends
+  the previous step's tokens as one row, which sees every cached key and takes no mask. Once the
+  window would pass `max_context` the cache is dropped for good and every remaining step recomputes
+  the window.
 - Sampling with temperature, top-k and top-p, both filters together, as in
   `top_k_top_p_filtering` and `sample_from_logits`.
 - Request checks: lengths, sampling parameters, increasing timestamps with the forecast after the
@@ -46,7 +54,6 @@ kernel tool at an early stage.
 
 | Python feature | State in Rust |
 |---|---|
-| KV cache (`use_cache=True`) | Not ported. Every step recomputes the window, as Python does by default. On the CPU, Python with its cache was about 8 times faster than either engine without it (see Benchmark). |
 | Several series per request (`forecast_batch`, `predict_batch`) | One series with any number of paths. |
 | Timeframe-conditioned checkpoints (`timeframes` in `config.json`) | Refused at load. |
 | `torch.multinomial` with a seeded torch generator | Replaced by an inverse-CDF draw fed by SplitMix64 uniforms. The same seed gives other paths than Python; the distribution is the same (see Parity). |
@@ -59,20 +66,33 @@ kernel tool at an early stage.
 | Fine-tuning | Out of scope: training stays in PyTorch. |
 
 The GPU loop is limited by per-operation launch overhead rather than arithmetic: one path takes
-most of the time of ten paths (measured below). Fusing the rotary step, caching rotary tables per
-length, a KV cache and CUDA graphs are the next candidates.
+most of the time of ten paths, and the KV cache, which removes most of the arithmetic, barely
+changes the time on the GPU (both measured below). Fusing the rotary step, caching rotary tables
+per length and CUDA graphs are the next candidates.
 
 ## Known dependency advisories
 
-`tch` 0.24.0 depends on `zip` 0.6.6, which has two published advisories
-(GHSA-8hxf-qr8p-62x4 and GHSA-m665-v7pm-7grj, fixed in `zip` 9.0.0 and 9.0.5). `tch` uses `zip`
-only to read and write `.npz` archives (`tensor/npy.rs`), and `torch-sys` uses it only to unpack a
-libtorch download behind the `download-libtorch` feature, which this workspace does not enable.
-`kronos-engine` and `kronos-rs` never open a zip archive: they read `config.json`,
-`model.safetensors` and a CSV. The advisories therefore do not apply to what this engine parses,
-but the vulnerable code is linked. A program that calls `tch`'s `.npz` functions itself on
-untrusted files is exposed. The dependency goes away when the engine moves to a `tch` release
-built on a fixed `zip`.
+`tch` 0.24.0 depends on `zip` 0.6.6, and `zip`'s default features bring in `zstd-safe` 5.0.2.
+The RustSec database lists seven advisories for them:
+
+| Crate | Advisory | GitHub alias |
+|---|---|---|
+| `zip` 0.6.6 | RUSTSEC-2026-0367 | GHSA-vv5m-jxxh-4627 |
+| `zip` 0.6.6 | RUSTSEC-2026-0368 | GHSA-4v9h-p7m9-rh26 |
+| `zip` 0.6.6 | RUSTSEC-2026-0369 | GHSA-4684-h2q9-2vcp |
+| `zip` 0.6.6 | RUSTSEC-2026-0429 | GHSA-q7v9-x93c-xqv3 |
+| `zip` 0.6.6 | RUSTSEC-2026-0545 | GHSA-8hxf-qr8p-62x4 |
+| `zip` 0.6.6 | RUSTSEC-2026-0548 | GHSA-m665-v7pm-7grj |
+| `zstd-safe` 5.0.2 | RUSTSEC-2026-0403 | none |
+
+`tch` uses `zip` only to read and write `.npz` archives (`tensor/npy.rs`), and `torch-sys` uses it
+only to unpack a libtorch download behind the `download-libtorch` feature, which this workspace
+does not enable. `kronos-engine` and `kronos-rs` never open a zip archive: they read
+`config.json`, `model.safetensors` and a CSV. The advisories therefore do not apply to what this
+engine parses, but the vulnerable code is linked. A program that calls `tch`'s `.npz` functions
+itself on untrusted files is exposed. CI accepts exactly these seven in `rust/deny.toml` and fails
+on any other. The dependency goes away when the engine moves to a `tch` release built on a fixed
+`zip`.
 
 ## Build
 
@@ -96,9 +116,10 @@ unset LIBTORCH_USE_PYTORCH
 `LIBTORCH` names the folder that holds libtorch's `lib/` and `include/`. Leave
 `LIBTORCH_USE_PYTORCH` unset: with it, `torch-sys` asks the `python3` on `PATH` for its torch, which
 is usually not 2.11.0. The build scripts add libtorch's `lib/` to the runtime search path of the
-binaries and tests, and keep `libtorch_cuda` linked so that libtorch registers its CUDA kernels; no
-`LD_LIBRARY_PATH` is needed. A CPU-only libtorch also builds in principle (CUDA is then simply not
-available); that variant was not tried here.
+binaries and tests, and keep `libtorch_cuda` linked when libtorch has it, so that libtorch
+registers its CUDA kernels; no `LD_LIBRARY_PATH` is needed. A CPU-only libtorch
+(`pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu`) builds and passes
+the unit tests and the CPU parity tests; CI uses it. `rust/rust-toolchain.toml` pins Rust 1.96.0.
 
 ```bash
 cd rust
@@ -154,7 +175,10 @@ What the goldens contain, for synthetic bars (`tests/data/synthetic_financial.py
 
 - Components: the normalised 400-bar context and its stamps exactly as `KronosPredictor` hands them
   to `auto_regressive_inference`; tokenizer ids and decode; `decode_s1` logits and context;
-  `decode_s2` logits for one query token and for a full-length query.
+  `decode_s2` logits for one query token and for a full-length query; and the KV cache path
+  `decode_s1_cached` on the same context: a prefill of 392 rows, four single-row appends and one
+  four-row append (the branch with the causal mask), with the logits of each call and the final
+  cached context.
 - Sampler: fixed logits `[64, 1024]` and uniforms; for five settings of temperature, top-k and top-p,
   the probabilities `sample_from_logits` draws from and the ids of an inverse-CDF draw.
 - Forecasts through `KronosPredictor.forecast`:
@@ -166,34 +190,46 @@ What the goldens contain, for synthetic bars (`tests/data/synthetic_financial.py
     uniforms. Everything else is the repository code path.
   - `greedy_slide`: 520 bars of history with `max_context=512`, so the history is cut and the
     window slides at every step (8 bars on CUDA, 4 on the CPU).
+  - `uniform_cross`: like `uniform_400`, but 500 bars of history and 4 paths of 20 bars on CUDA (508
+    bars, 2 paths of 8 bars on the CPU), so the window reaches `max_context` during the forecast.
+
+Every forecast case is written twice: as named, with `use_cache=False`, and as `<case>_cache` with
+`use_cache=True`; the script checks in the forecast metadata that Python used the cache when asked.
+With the cache, `greedy_400` and `uniform_400` append at every step after the prefill;
+`greedy_slide` drops the cache right after the prefill, because its history fills `max_context`;
+`uniform_cross` appends for 12 steps on CUDA (4 on the CPU), then drops the cache and recomputes
+the window for the last 7 (3). For every `<case>_cache` the Rust test also runs its engine with the
+cache off on the same uniforms and requires the same token ids, and the components test checks that
+the cache refuses rows past its capacity.
 
 Random sampling is not compared bit for bit across the two random generators. It is covered twice:
-by feeding the same uniform numbers to both sides (`uniform_400` and the sampler goldens), and by a
-statistical test of the Rust generator (`sampling::tests::sampled_frequencies_follow_filtered_probabilities`:
-200,000 draws, chi-square against the filtered probabilities below the bound of the upper 1e-6
-quantile).
+by feeding the same uniform numbers to both sides (`uniform_400`, `uniform_cross` and the sampler
+goldens), and by a statistical test of the Rust generator
+(`sampling::tests::sampled_frequencies_follow_filtered_probabilities`: 200,000 draws, chi-square
+against the filtered probabilities below the bound of the upper 1e-6 quantile).
 
 Negative controls, each of which must fail its comparison: one context token changed (position
 200) against the `s1_logits` golden; other uniforms against the sampler ids; the last close raised
-by 1% against the `greedy_400` forecast; and, in the statistical test, the same draws against the
-probabilities of temperature 1.1.
+by 1% against the `greedy_400` and `greedy_400_cache` forecasts; and, in the statistical test, the
+same draws against the probabilities of temperature 1.1.
 
 ### Results
 
 Measured on 2026-12-06 with an NVIDIA GeForce RTX 4090 and an Intel Core i9-13900K under WSL2;
 goldens from Python 3.12.3, torch 2.13.0+cu130 and numpy 1.26.4; Rust against libtorch 2.11.0
 (the cu130 wheel). Checkpoints: Kronos-small revision `901c26c1`, Kronos-Tokenizer-base revision
-`0e011738`, hashes as in the manifest.
+`0e011738`, hashes as in the manifest. The goldens were written and the tests run with the same two
+CPU threads (`OMP_NUM_THREADS=2`).
 
-In the run recorded below every compared tensor was equal on both devices: the maximum absolute
-difference was 0 for all of them, well inside the tolerances, which leave room for other libtorch
-builds and hardware.
+In the run recorded below every compared tensor was equal on both devices, with and without the
+KV cache: the maximum absolute difference was 0 for all of them, well inside the tolerances, which
+leave room for other libtorch builds and hardware.
 
 On the CPU that equality depends on the thread count, because libtorch's float results change with
-the number of threads. A repeat of the tests with two CPU threads against the same goldens still
-passed, with these largest differences: 8.1e-6 on `s1_logits`, 7.6e-6 on `s2_logits_full`, and
-3.1e-2 on de-normalised forecast values near 3e5; token ids and normalisation statistics stayed
-equal. On CUDA the differences were 0 in both runs.
+the number of threads. An earlier run of the tests without the cache, with two CPU threads against
+goldens written with another thread count, still passed, with these largest differences: 8.1e-6 on
+`s1_logits`, 7.6e-6 on `s2_logits_full`, and 3.1e-2 on de-normalised forecast values near 3e5;
+token ids and normalisation statistics stayed equal. On CUDA the differences were 0 in both runs.
 
 | Golden | Shape (CUDA; CPU where it differs) | Max abs difference, CPU and CUDA |
 |---|---|---|
@@ -207,10 +243,15 @@ equal. On CUDA the differences were 0 in both runs.
 | sampler `probs_*`, five settings | [64, 1024] each | 0 |
 | sampler `ids_*`, five settings | [64] each | 0 |
 | forecasts `norm_mean`, `norm_std` | [6] each | 0 |
-| forecasts `x_norm` | [1, 400, 6]; `greedy_slide` [1, 512, 6] | 0 |
+| forecasts `x_norm` | [1, 400, 6]; `greedy_slide` [1, 512, 6]; `uniform_cross` [1, 500, 6] (CPU [1, 508, 6]) | 0 |
 | `greedy_400` `s1_tokens`, `s2_tokens`; `raw`, `repaired` | [60, 1]; [1, 60, 6] (CPU [16, 1]; [1, 16, 6]) | 0 |
 | `uniform_400` `s1_tokens`, `s2_tokens`; `raw`, `repaired` | [60, 10]; [10, 60, 6] (CPU [8, 4]; [4, 8, 6]) | 0 |
 | `greedy_slide` `s1_tokens`, `s2_tokens`; `raw`, `repaired` | [8, 1]; [1, 8, 6] (CPU [4, 1]; [1, 4, 6]) | 0 |
+| `uniform_cross` `s1_tokens`, `s2_tokens`; `raw`, `repaired` | [20, 4]; [4, 20, 6] (CPU [8, 2]; [2, 8, 6]) | 0 |
+| every `<case>_cache`: the same tensors as its case | as its case | 0 |
+| `decode_s1_cached` `cached_s1_logits` (one row per call) | [1, 6, 1024] | 0 |
+| `decode_s1_cached` `cached_context` | [1, 400, 512] | 0 |
+| Rust cache on against cache off, same uniforms: `s1_tokens`, `s2_tokens` of every `<case>_cache` | as its case | 0 |
 | mean over paths of each forecast | [H, 6] | 0 |
 
 Negative controls, all failing as intended:
@@ -219,7 +260,7 @@ Negative controls, all failing as intended:
 |---|---|---|
 | context token 200 changed | `s1_logits` [1, 400, 1024] | 4.13 (CPU and CUDA) |
 | uniforms shifted by 0.37 | `ids_plain` [64] | 797 (CPU and CUDA) |
-| last close raised by 1% | `greedy_400` `raw` | 7.8e4 (CPU, [1, 16, 6]); 1.4e5 (CUDA, [1, 60, 6]) |
+| last close raised by 1% | `greedy_400` `raw` and `greedy_400_cache` `raw` | 7.8e4 (CPU, [1, 16, 6]); 1.4e5 (CUDA, [1, 60, 6]), both cases |
 | same 200,000 draws against temperature 1.1 | chi-square | 2337.3 against a bound of 76.2 (the draws against their own distribution: 37.2 over 27 cells) |
 
 One finding along the way: the first Rust normalisation summed each column sequentially and missed
@@ -230,47 +271,65 @@ with its pairwise float32 sum; the engine now reproduces that summation and the 
 
 `kronos-rs bench` and `parity/bench_python.py` time the same request: Kronos-small, the first 400
 synthetic bars as history, the next 60 timestamps as horizon, 10 paths, `T=1.0, top_k=0,
-top_p=0.9`, seed 7, `max_context=512`, no KV cache. Both load the models once, run one warm-up
-forecast and then time each forecast, synchronising the GPU before reading the clock. Python pins
-the checkpoint identity first, so its per-call weight hash is not timed (the Rust engine computes
-none). The timed span is the whole forecast: normalisation, encode, 60 steps, decode and
-de-normalisation.
+top_p=0.9`, seed 7, `max_context=512`, with the KV cache off (the default) or on (`--use-cache` in
+both). Both load the models once, run one warm-up forecast and then time each forecast,
+synchronising the GPU before reading the clock. Python pins the checkpoint identity first, so its
+per-call weight hash is not timed (the Rust engine computes none). The timed span is the whole
+forecast: normalisation, encode, 60 steps, decode and de-normalisation.
 
 ```bash
 target/release/kronos-rs bench --model <dir> --tokenizer <dir> --data <goldens>/bars.csv \
-  --history-rows 400 --pred-len 60 --samples 10 --top-k 0 --top-p 0.9 --seed 7 --device cuda --reps 7
-HF_HUB_OFFLINE=1 .venv/bin/python rust/parity/bench_python.py --device cuda:0 --reps 7
+  --history-rows 400 --pred-len 60 --samples 10 --top-k 0 --top-p 0.9 --seed 7 --device cuda --reps 7 \
+  [--use-cache]
+HF_HUB_OFFLINE=1 .venv/bin/python rust/parity/bench_python.py --device cuda:0 --reps 7 [--use-cache]
 ```
 
-Measured on 2026-12-06 between 10:52 and 10:54 UTC on a shared machine (RTX 4090, i9-13900K,
+Measured on 2026-12-06 between 14:29 and 14:37 UTC on a shared machine (RTX 4090, i9-13900K,
 WSL2): both engines pinned to the same 6 CPU cores with 6 CPU threads (`OMP_NUM_THREADS=6`,
-`taskset`), run back to back while holding one lock so that no other timing ran, under
-`nice -n 10`. The 1-minute load average stayed between 34 and 41, caused by other work. 7 timed
-forecasts after 1 warm-up each; Python is torch 2.13.0+cu130, Rust is libtorch 2.11.0.
+`taskset`), each round run back to back in the order of the table while holding one lock so that
+no other timing ran, under `nice -n 10`. The 1-minute load average stayed between 36 and 47, caused
+by other work. Python is torch 2.13.0+cu130, Rust is libtorch 2.11.0.
 
-| Device | Paths | Engine | Median | Min to max | Load before, after |
+On CUDA, 7 timed forecasts after 1 warm-up each:
+
+| Device | Paths | Engine | KV cache | Median | Min to max | Load before, after |
+|---|---|---|---|---|---|---|
+| CUDA | 10 | Rust, round 1 | off | 0.967 s | 0.728 to 1.315 s | 44.1, 43.3 |
+| CUDA | 10 | Rust, round 1 | on | 0.897 s | 0.766 to 0.952 s | 42.0, 40.6 |
+| CUDA | 10 | Python, round 1 | off | 1.403 s | 1.276 to 1.856 s | 39.9, 38.9 |
+| CUDA | 10 | Python, round 1 | on | 1.504 s | 1.271 to 1.908 s | 41.3, 43.2 |
+| CUDA | 10 | Rust, round 2 | off | 0.782 s | 0.739 to 0.893 s | 41.9, 41.7 |
+| CUDA | 10 | Rust, round 2 | on | 0.833 s | 0.638 to 0.944 s | 41.7, 41.3 |
+| CUDA | 10 | Python, round 2 | off | 1.440 s | 1.286 to 1.725 s | 42.7, 44.7 |
+| CUDA | 10 | Python, round 2 | on | 1.626 s | 1.419 to 2.066 s | 44.4, 46.2 |
+| CUDA | 1 | Rust | off | 0.804 s | 0.707 to 1.214 s | 42.7, 44.5 |
+| CUDA | 1 | Rust | on | 0.839 s | 0.782 to 1.174 s | 44.5, 44.4 |
+| CUDA | 1 | Python | off | 1.146 s | 1.004 to 1.303 s | 43.2, 42.0 |
+| CUDA | 1 | Python | on | 0.975 s | 0.920 to 1.096 s | 41.9, 42.1 |
+
+On the GPU the Rust engine took 51 to 69% of the time of the Python engine with ten paths (medians
+of the same round and cache setting), and the KV cache made no difference beyond the spread of the
+runs in either engine. One path costs about as much as ten, so both loops are bound by the
+per-operation overhead on the host, not by the GPU; removing arithmetic therefore does not shorten
+them, and the numbers move with the load of the machine. They are indicative, not a controlled
+benchmark.
+
+On the CPU, a shorter request (8 forecast bars instead of 60, otherwise the same: 10 paths) was
+timed the same way, 3 timed forecasts after 1 warm-up each, 6 CPU threads:
+
+| Device | Engine | KV cache | Median | Min to max | Load before, after |
 |---|---|---|---|---|---|
-| CUDA | 10 | Rust, round 1 | **0.744 s** | 0.698 to 0.764 s | 41.0, 39.8 |
-| CUDA | 10 | Python, round 1 | **1.380 s** | 1.225 to 1.567 s | 39.1, 37.9 |
-| CUDA | 10 | Rust, round 2 | **0.701 s** | 0.696 to 0.802 s | 37.6, 36.5 |
-| CUDA | 10 | Python, round 2 | **1.468 s** | 1.231 to 1.551 s | 38.5, 37.5 |
-| CUDA | 1 | Rust | 0.796 s | 0.736 to 0.932 s | 38.2, 37.1 |
-| CUDA | 1 | Python | 1.575 s | 1.397 to 1.739 s | 37.1, 34.5 |
+| CPU | Rust, round 1 | off | 23.08 s | 16.67 to 25.69 s | 46.2, 43.4 |
+| CPU | Rust, round 1 | on | **1.72 s** | 1.17 to 1.95 s | 43.4, 45.2 |
+| CPU | Python, round 1 | off | 11.37 s | 10.64 to 21.19 s | 44.8, 41.7 |
+| CPU | Python, round 1 | on | **1.98 s** | 0.93 to 2.65 s | 40.9, 41.4 |
+| CPU | Rust, round 2 | off | 14.14 s | 11.95 to 14.95 s | 40.5, 43.8 |
+| CPU | Rust, round 2 | on | **0.82 s** | 0.78 to 1.37 s | 42.8, 42.8 |
+| CPU | Python, round 2 | off | 9.67 s | 8.89 to 12.77 s | 42.2, 37.8 |
+| CPU | Python, round 2 | on | **0.87 s** | 0.81 to 1.61 s | 37.5, 36.6 |
 
-On this request the Rust engine took about half the time of the Python engine (0.70 to 0.74 s
-against 1.38 to 1.47 s, medians). One path costs as much as ten, so both loops are bound by the
-per-operation overhead on the host, not by the GPU; that is also why the numbers move with the
-load of the machine. They are indicative, not a controlled benchmark.
-
-On the CPU, a shorter request (8 forecast bars instead of 60, otherwise the same) was timed the same
-way, 3 timed forecasts after 1 warm-up, between 11:09 and 11:12 UTC, 6 CPU threads:
-
-| Device | Engine | Median | Min to max | Load before, after |
-|---|---|---|---|---|
-| CPU | Rust (no KV cache) | 10.64 s | 9.51 to 11.33 s | 45.9, 42.1 |
-| CPU | Python, `use_cache=False` | 9.74 s | 9.73 to 14.91 s | 42.1, 47.4 |
-| CPU | Python, `use_cache=True` | 1.22 s | 1.21 to 1.28 s | 48.4, 47.5 |
-
-Without the cache the two engines ran at about the same speed on the CPU (presumably because the
-same libtorch arithmetic dominates there; not profiled); Python with its KV cache was about 8 times
-faster on this request. Porting the cache is the first step towards a useful CPU engine.
+With the cache the Rust engine was 13 to 17 times faster on the CPU than without it (medians of
+the same round), and about as fast as Python with its cache (1.72 and 0.82 s against 1.98 and
+0.87 s). Without the cache the Rust engine was slower than Python in both rounds here (23.1 and
+14.1 s against 11.4 and 9.7 s), while an earlier measurement on the same machine found both near
+10 s; with this spread the difference is not attributed (not profiled).
