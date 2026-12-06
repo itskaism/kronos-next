@@ -50,6 +50,31 @@ touches the model, checkpoint loading or packaging.
 While you work, run the tests for the files you changed, for example
 `.venv/bin/python -m pytest tests/test_core_forecast.py`.
 
+## Build and test the Rust engine
+
+The Rust inference engine lives in `rust/`; [rust/README.md](rust/README.md)
+describes it in full. In short:
+
+- It needs libtorch 2.11.0 exactly (`tch` 0.24.0 refuses any other version),
+  which the project environment's torch 2.13 is not. Install torch 2.11.0 in a
+  separate virtual environment outside the repository, set `LIBTORCH` to its
+  `torch` folder and leave `LIBTORCH_USE_PYTORCH` unset. The CPU-only wheel
+  (`--index-url https://download.pytorch.org/whl/cpu`) is enough when you do
+  not need CUDA.
+- `rust/rust-toolchain.toml` pins the Rust toolchain; `rustup toolchain install`
+  run in `rust/` installs it.
+- Before opening a pull request that touches `rust/`, run from `rust/`:
+
+  ```bash
+  cargo fmt --check
+  cargo clippy --release --locked --all-targets -- -D warnings
+  cargo test --release --locked --lib --bins
+  ```
+
+- The parity tests (`cargo test --release --test parity`) compare the engine
+  with golden tensors that `rust/parity/make_goldens.py` writes from the pinned
+  checkpoints; the README's "Parity tests" section has the commands.
+
 ## Pull requests
 
 - One logical change per pull request. A bug fix, a refactor and a new
@@ -87,6 +112,12 @@ The `tests` workflow runs on every pull request and on every push to `main`:
 the offline suite on Python 3.11 and 3.12, checkpoint parity against pinned
 upstream revisions, a clean wheel build and install, dependency audits and
 workflow linting.
+
+The `rust` workflow runs when a pull request or a push to `main` changes
+`rust/` or the workflow itself: formatting, the RustSec advisory audit of
+`rust/Cargo.lock` (exceptions in `rust/deny.toml`), clippy and the unit tests
+against a CPU-only libtorch, then the parity tests against goldens written on
+the same runner.
 
 ## Licence
 
