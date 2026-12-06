@@ -44,6 +44,12 @@ kernel tool at an early stage.
   the previous step's tokens as one row, which sees every cached key and takes no mask. Once the
   window would pass `max_context` the cache is dropped for good and every remaining step recomputes
   the window.
+- With the cache on, the engine also keeps the keys and values of the dependency layer
+  (`decode_s2_cached`): it projects the history window once before the prefill is repeated to the
+  paths and then only the appended rows, where Python projects the whole context at every step.
+  After a slide the rotary tables of the request are reused and everything else is recomputed.
+  Projecting fewer rows changes float rounding: the S2 logits differ from Python's by up to 7e-6
+  (see Parity), and in every golden forecast the sampled tokens stay equal.
 - Sampling with temperature, top-k and top-p, both filters together, as in
   `top_k_top_p_filtering` and `sample_from_logits`.
 - Request checks: lengths, sampling parameters, increasing timestamps with the forecast after the
@@ -67,8 +73,9 @@ kernel tool at an early stage.
 
 The GPU loop is limited by per-operation launch overhead rather than arithmetic: one path takes
 most of the time of ten paths, and the KV cache, which removes most of the arithmetic, barely
-changes the time on the GPU (both measured below). Fusing the rotary step, caching rotary tables
-per length and CUDA graphs are the next candidates.
+changes the time on the GPU (both measured below). Caching the keys and values of the dependency
+layer as well made no difference on the GPU and shortened the cached CPU forecast (see Benchmark).
+Fusing the rotary step and CUDA graphs are the next candidates.
 
 ## Known dependency advisories
 
@@ -211,6 +218,12 @@ the window for the last 7 (3). For every `<case>_cache` the Rust test also runs 
 cache off on the same uniforms and requires the same token ids, and the components test checks that
 the cache refuses rows past its capacity.
 
+The component test also compares the cached dependency layer (`decode_s2_cached`) after every
+append with the uncached one, and its suffix and full queries with Python's S2 goldens. Unit tests
+on a tiny generated checkpoint (different head widths in the trunk and the dependency layer) require
+the same tokens and paths with the cache on and off, for shared prefills, multi-row appends and
+windows that slide.
+
 Random sampling is not compared bit for bit across the two random generators. It is covered twice:
 by feeding the same uniform numbers to both sides (`uniform_400`, `uniform_cross` and the sampler
 goldens), and by a statistical test of the Rust generator
@@ -232,7 +245,9 @@ CPU threads (`OMP_NUM_THREADS=2`).
 
 In the run recorded below every compared tensor was equal on both devices, with and without the
 KV cache: the maximum absolute difference was 0 for all of them, well inside the tolerances, which
-leave room for other libtorch builds and hardware.
+leave room for other libtorch builds and hardware. The exception is the cached dependency layer,
+added on 2026-12-07 and checked on that day with the same setup: its S2 logits differ from Python's
+by at most 6.7e-6 on the CPU and 3.8e-6 on CUDA, and every forecast, cached or not, stayed equal.
 
 On the CPU that equality depends on the thread count, because libtorch's float results change with
 the number of threads. An earlier run of the tests without the cache, with two CPU threads against
@@ -260,6 +275,8 @@ token ids and normalisation statistics stayed equal. On CUDA the differences wer
 | every `<case>_cache`: the same tensors as its case | as its case | 0 |
 | `decode_s1_cached` `cached_s1_logits` (one row per call) | [1, 6, 1024] | 0 |
 | `decode_s1_cached` `cached_context` | [1, 400, 512] | 0 |
+| `decode_s2_cached` after each append, against the uncached `decode_s2` | [1, 2, 1024] | 1.9e-6 (CPU and CUDA) |
+| `decode_s2_cached` `s2_logits_query`; `s2_logits_full` | [1, 1, 1024]; [1, 400, 1024] | 2.9e-6, 6.7e-6 (CPU); 1.9e-6, 3.8e-6 (CUDA) |
 | Rust cache on against cache off, same uniforms: `s1_tokens`, `s2_tokens` of every `<case>_cache` | as its case | 0 |
 | mean over paths of each forecast | [H, 6] | 0 |
 
@@ -342,3 +359,20 @@ the same round), and about as fast as Python with its cache (1.72 and 0.82 s aga
 0.87 s). Without the cache the Rust engine was slower than Python in both rounds here (23.1 and
 14.1 s against 11.4 and 9.7 s), while an earlier measurement on the same machine found both near
 10 s; with this spread the difference is not attributed (not profiled).
+
+### Dependency-layer cache
+
+Measured on 2026-12-07 on the same machine, Rust only, with the KV cache on: the binary before the
+dependency-layer cache and the one with it, each round run back to back in that order under the same
+lock, pinned to 6 CPU cores with 6 threads and `nice -n 10`. The 1-minute load average was between 23
+and 35, caused by other work.
+
+| Device | Request | Before: medians | With it: medians | Fastest single forecast, before and with it |
+|---|---|---|---|---|
+| CUDA | 60 bars, 7 timed | 0.706, 1.356 s | 0.678, 1.377 s | 0.632, 0.625 s |
+| CPU | 8 bars, 3 timed | 0.647, 0.742 s | 0.475, 0.448 s | 0.644, 0.437 s |
+| CPU | 60 bars, 3 timed | 3.99, 4.04, 4.26, 4.26 s | 5.44, 1.62, 2.98, 2.30 s | 3.47, 1.58 s |
+
+On the GPU it changes nothing beyond the spread. On the CPU it shortened the cached forecast in every
+round but one, whose spread (1.9 to 11.9 s) came from the load; the fastest forecasts took 0.68 (8
+bars) and 0.46 (60 bars) of the time without it.

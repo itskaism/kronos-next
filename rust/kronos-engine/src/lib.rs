@@ -15,6 +15,9 @@ pub mod predictor;
 pub mod sampling;
 pub mod tokenizer;
 
+#[cfg(test)]
+mod test_support;
+
 pub use error::{Error, Result};
 pub use forecast::{Engine, ForecastOutput, ForecastRequest, Normalization, Series};
 pub use predictor::{Kronos, KvCache};

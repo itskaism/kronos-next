@@ -143,21 +143,26 @@ fn rotate_half(x: &Tensor) -> Tensor {
 
 impl RopeTable {
     /// `RotaryPositionalEmbedding.forward`: keys take positions `0..k_len`; queries take the positions
-    /// of the key suffix, `k_len - q_len..k_len`. The table must cover exactly `k_len` positions.
+    /// of the key suffix, `k_len - q_len..k_len`. The table must cover at least `k_len` positions.
     pub fn apply(&self, q: &Tensor, k: &Tensor) -> (Tensor, Tensor) {
         let q_len = q.size()[2];
         let k_len = k.size()[2];
-        assert_eq!(self.cos.size()[2], k_len, "rotary table length");
+        assert!(self.cos.size()[2] >= k_len, "rotary table length");
         assert!(
             q_len <= k_len,
             "RoPE query length must not exceed key length"
         );
         let q_cos = self.cos.narrow(2, k_len - q_len, q_len);
         let q_sin = self.sin.narrow(2, k_len - q_len, q_len);
-        (
-            q * q_cos + rotate_half(q) * q_sin,
-            k * &self.cos + rotate_half(k) * &self.sin,
-        )
+        (q * q_cos + rotate_half(q) * q_sin, self.rotate_rows(k, 0))
+    }
+
+    /// Share immutable table storage inside one request without copying the rows.
+    pub(crate) fn shallow_clone(&self) -> Self {
+        Self {
+            cos: self.cos.shallow_clone(),
+            sin: self.sin.shallow_clone(),
+        }
     }
 
     /// Rotates `x` `[B, H, L, d]` at the absolute positions `start..start + L`, as
@@ -296,10 +301,14 @@ pub fn repeat_rows(old: &Tensor, dim: i64, length: i64, n: i64) -> Tensor {
     let mut size = old.size();
     size[0] *= n;
     let out = Tensor::empty(size.as_slice(), (old.kind(), old.device()));
-    out.narrow(dim, 0, length).copy_(
-        &old.narrow(dim, 0, length)
-            .repeat_interleave_self_int(n, 0, None),
-    );
+    let prefix = old.narrow(dim, 0, length);
+    if old.size()[0] == 1 {
+        // The forecast prefill has batch one; copy_ broadcasts it without a repeated temporary.
+        out.narrow(dim, 0, length).copy_(&prefix);
+    } else {
+        out.narrow(dim, 0, length)
+            .copy_(&prefix.repeat_interleave_self_int(n, 0, None));
+    }
     out
 }
 
@@ -318,6 +327,21 @@ pub struct CrossAttention {
     rotary: Rotary,
 }
 
+/// Dependency-layer projected keys/values and its independent request-owned rotary table.
+pub struct CrossCache {
+    key: Tensor,
+    value: Tensor,
+    pub(crate) rope: RopeTable,
+    pub(crate) length: i64,
+}
+
+impl CrossCache {
+    pub(crate) fn repeat_interleave(&mut self, n: i64) {
+        self.key = repeat_rows(&self.key, 2, self.length, n);
+        self.value = repeat_rows(&self.value, 2, self.length, n);
+    }
+}
+
 impl CrossAttention {
     pub fn load(w: &mut Weights, prefix: &str, d_model: i64, n_heads: i64) -> Result<Self> {
         Ok(Self {
@@ -327,11 +351,20 @@ impl CrossAttention {
     }
 
     pub fn forward(&self, query: &Tensor, key_value: &Tensor) -> Tensor {
+        let rope = self.rotary.table(key_value.size()[1], key_value.device());
+        self.forward_with_rope(query, key_value, &rope)
+    }
+
+    pub(crate) fn forward_with_rope(
+        &self,
+        query: &Tensor,
+        key_value: &Tensor,
+        rope: &RopeTable,
+    ) -> Tensor {
         let q = self.proj.heads(&self.proj.q.forward(query));
         let k = self.proj.heads(&self.proj.k.forward(key_value));
         let v = self.proj.heads(&self.proj.v.forward(key_value));
         let (batch, q_len, k_len) = (q.size()[0], q.size()[2], k.size()[2]);
-        let rope = self.rotary.table(k_len, key_value.device());
         let (q, k) = rope.apply(&q, &k);
         let mask = causal_allow_mask(q_len, k_len, query.device())
             .unsqueeze(0)
@@ -339,6 +372,48 @@ impl CrossAttention {
             .expand([batch, self.proj.n_heads, q_len, k_len], false);
         let out =
             Tensor::scaled_dot_product_attention(&q, &k, &v, Some(&mask), 0.0, false, None, false);
+        self.proj.merge(&out)
+    }
+
+    pub(crate) fn new_cache(&self, batch: i64, capacity: i64, device: Device) -> CrossCache {
+        let size = [batch, self.proj.n_heads, capacity, self.proj.head_dim];
+        CrossCache {
+            key: Tensor::empty(size, (Kind::Float, device)),
+            value: Tensor::empty(size, (Kind::Float, device)),
+            rope: self.rotary.table(capacity, device),
+            length: 0,
+        }
+    }
+
+    pub(crate) fn append_context(&self, context: &Tensor, cache: &mut CrossCache) {
+        let start = cache.length;
+        let length = context.size()[1];
+        let k = cache
+            .rope
+            .rotate_rows(&self.proj.heads(&self.proj.k.forward(context)), start);
+        let v = self.proj.heads(&self.proj.v.forward(context));
+        cache.key.narrow(2, start, length).copy_(&k);
+        cache.value.narrow(2, start, length).copy_(&v);
+        cache.length += length;
+    }
+
+    pub(crate) fn forward_cached(&self, query: &Tensor, cache: &CrossCache) -> Tensor {
+        let q_len = query.size()[1];
+        let q = cache.rope.rotate_rows(
+            &self.proj.heads(&self.proj.q.forward(query)),
+            cache.length - q_len,
+        );
+        let mask = causal_allow_mask(q_len, cache.length, query.device());
+        let out = Tensor::scaled_dot_product_attention(
+            &q,
+            &cache.key.narrow(2, 0, cache.length),
+            &cache.value.narrow(2, 0, cache.length),
+            Some(&mask),
+            0.0,
+            false,
+            None,
+            false,
+        );
         self.proj.merge(&out)
     }
 }
@@ -395,6 +470,9 @@ pub struct StackCache {
 }
 
 impl StackCache {
+    pub(crate) fn rope(&self) -> Option<RopeTable> {
+        self.rope.as_ref().map(RopeTable::shallow_clone)
+    }
     /// Repeats each batch row `n` times, copying positions `0..length`.
     pub fn repeat_interleave(&mut self, n: i64, length: i64) {
         for layer in &mut self.layers {
@@ -436,9 +514,16 @@ impl BlockStack {
             return x.shallow_clone();
         };
         let rope = first.attn.rotary.table(x.size()[1], x.device());
+        self.forward_with_rope(x, Some(&rope))
+    }
+
+    pub(crate) fn forward_with_rope(&self, x: &Tensor, rope: Option<&RopeTable>) -> Tensor {
+        let Some(rope) = rope else {
+            return x.shallow_clone();
+        };
         self.blocks
             .iter()
-            .fold(x.shallow_clone(), |x, block| block.forward(&x, &rope))
+            .fold(x.shallow_clone(), |x, block| block.forward(&x, rope))
     }
 
     /// Empty caches of `capacity` positions for `batch` rows.

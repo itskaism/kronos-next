@@ -341,6 +341,7 @@ impl Engine {
         let s1_steps = Tensor::zeros([horizon, n], (Kind::Int64, device));
         let s2_steps = Tensor::zeros([horizon, n], (Kind::Int64, device));
         let mut cache: Option<KvCache> = None;
+        let mut tables = None;
         for i in 0..horizon {
             let end = history + i;
             let start = (end - self.max_context).max(0);
@@ -353,6 +354,8 @@ impl Engine {
                     &x_stamp.narrow(1, start, len),
                     &mut prefill,
                 )?;
+                self.model.prepare_s2_cache(&mut prefill)?;
+                tables = Some(self.model.cache_tables(&prefill));
                 if n > 1 {
                     prefill.repeat_interleave(n);
                 }
@@ -369,17 +372,26 @@ impl Engine {
             } else {
                 // A slid window changes every hidden state and rotary origin: never reuse the cache.
                 cache = None;
-                self.model.decode_s1_last(
-                    &full_pre.narrow(1, start, len),
-                    &full_post.narrow(1, start, len),
-                    &stamps.narrow(1, start, len),
-                )
+                let ids = full_pre.narrow(1, start, len);
+                let post_ids = full_post.narrow(1, start, len);
+                let stamp = stamps.narrow(1, start, len);
+                match &tables {
+                    Some(tables) => self
+                        .model
+                        .decode_s1_with_tables(&ids, &post_ids, &stamp, tables),
+                    None => self.model.decode_s1_last(&ids, &post_ids, &stamp),
+                }
             };
             let s1 = draw(
                 &probabilities(&logits.select(1, -1), &req.sampling),
                 &u.get(i).get(0),
             );
-            let logits_post = self.model.decode_s2(&context, &s1.unsqueeze(1));
+            let query = s1.unsqueeze(1);
+            let logits_post = match (&mut cache, &tables) {
+                (Some(cache), _) => self.model.decode_s2_cached(cache, &query)?,
+                (None, Some(tables)) => self.model.decode_s2_with_tables(&context, &query, tables),
+                (None, None) => self.model.decode_s2(&context, &query),
+            };
             let s2 = draw(
                 &probabilities(&logits_post.select(1, -1), &req.sampling),
                 &u.get(i).get(1),
@@ -429,6 +441,58 @@ pub struct Generated {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dependency_cached_forecasts_match_oracle_for_shared_prefill_and_slides() {
+        let engine = crate::test_support::tiny_engine();
+        for (history, horizon) in [(1, 1), (5, 3), (5, 9), (8, 4), (12, 4)] {
+            let series = Series {
+                wall_seconds: (0..history).map(|i| 1_700_000_000 + i * 60).collect(),
+                values: (0..history)
+                    .map(|i| {
+                        let price = 100.0 + (i as f64).sin();
+                        [
+                            price,
+                            price + 1.0,
+                            price - 1.0,
+                            price + 0.1,
+                            10.0 + i as f64,
+                            1200.0,
+                        ]
+                    })
+                    .collect(),
+            };
+            for paths in [1, 4] {
+                let mut req = ForecastRequest {
+                    pred_len: horizon,
+                    sample_count: paths,
+                    use_cache: false,
+                    sampling: SamplingParams {
+                        temperature: 0.9,
+                        top_k: 0,
+                        top_p: 0.9,
+                    },
+                    future_wall_seconds: (history..history + horizon)
+                        .map(|i| 1_700_000_000 + i * 60)
+                        .collect(),
+                };
+                for seed in [7, 901] {
+                    req.use_cache = false;
+                    let oracle = engine
+                        .forecast(&series, &req, &mut crate::SplitMix64::new(seed))
+                        .unwrap();
+                    req.use_cache = true;
+                    let cached = engine
+                        .forecast(&series, &req, &mut crate::SplitMix64::new(seed))
+                        .unwrap();
+                    assert_eq!(cached.s1_tokens, oracle.s1_tokens);
+                    assert_eq!(cached.s2_tokens, oracle.s2_tokens);
+                    assert_eq!(cached.raw, oracle.raw);
+                    assert_eq!(cached.repaired, oracle.repaired);
+                }
+            }
+        }
+    }
 
     #[test]
     fn repair_encloses_open_and_close() {

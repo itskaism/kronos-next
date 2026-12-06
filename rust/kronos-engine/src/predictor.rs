@@ -7,7 +7,10 @@ use tch::{Device, Kind, Tensor};
 
 use crate::checkpoint::{read_config, PredictorConfig, Weights};
 use crate::error::{Error, Result};
-use crate::nn::{repeat_rows, BlockStack, CrossAttention, Embedding, Linear, RmsNorm, StackCache};
+use crate::nn::{
+    repeat_rows, BlockStack, CrossAttention, CrossCache, Embedding, Linear, RmsNorm, RopeTable,
+    StackCache,
+};
 
 /// Heads of `DependencyAwareLayer`: the model builds it with its default of 4, not with `n_heads`.
 const DEPENDENCY_HEADS: i64 = 4;
@@ -30,6 +33,13 @@ pub struct KvCache {
     context: Tensor,
     length: i64,
     capacity: i64,
+    dependency: Option<CrossCache>,
+}
+
+/// Read-only table handles survive cache disposal at a slide, without retaining K/V buffers.
+pub(crate) struct InferenceTables {
+    trunk: Option<RopeTable>,
+    dependency: RopeTable,
 }
 
 impl KvCache {
@@ -43,6 +53,9 @@ impl KvCache {
     pub fn repeat_interleave(&mut self, n: i64) {
         self.stack.repeat_interleave(n, self.length);
         self.context = repeat_rows(&self.context, 1, self.length, n);
+        if let Some(dependency) = &mut self.dependency {
+            dependency.repeat_interleave(n);
+        }
     }
 }
 
@@ -162,6 +175,7 @@ impl Kronos {
             ),
             length: 0,
             capacity,
+            dependency: None,
         }
     }
 
@@ -203,6 +217,59 @@ impl Kronos {
         ))
     }
 
+    /// Prepare dependency keys/values before a shared prefix expands to sample paths. Later calls
+    /// project only the newly appended normalized context rows. S1-only users pay no S2 cost.
+    pub fn prepare_s2_cache(&self, cache: &mut KvCache) -> Result<()> {
+        if cache.length == 0 {
+            return Err(Error::Request(
+                "dependency cache needs a nonempty trunk context".into(),
+            ));
+        }
+        let dependency = cache.dependency.get_or_insert_with(|| {
+            self.dep_attn
+                .new_cache(cache.context.size()[0], cache.capacity, self.device)
+        });
+        let missing = cache.length - dependency.length;
+        if missing > 0 {
+            self.dep_attn.append_context(
+                &cache.context.narrow(1, dependency.length, missing),
+                dependency,
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn cache_tables(&self, cache: &KvCache) -> InferenceTables {
+        InferenceTables {
+            trunk: cache.stack.rope(),
+            dependency: cache
+                .dependency
+                .as_ref()
+                .expect("prepared dependency")
+                .rope
+                .shallow_clone(),
+        }
+    }
+
+    pub(crate) fn decode_s1_with_tables(
+        &self,
+        s1: &Tensor,
+        s2: &Tensor,
+        stamp: &Tensor,
+        tables: &InferenceTables,
+    ) -> (Tensor, Tensor) {
+        let context = self.norm.forward(
+            &self
+                .transformer
+                .forward_with_rope(&self.embed(s1, s2, stamp), tables.trunk.as_ref()),
+        );
+        (
+            self.proj_s1
+                .forward(&context.narrow(1, context.size()[1] - 1, 1)),
+            context,
+        )
+    }
+
     /// `decode_s2`: s2 logits `[B, Q, 2^s2_bits]` for s1 ids `[B, Q]` that stand for the last `Q`
     /// context positions (`DependencyAwareLayer` with causal cross-attention, then `proj_s2`).
     pub fn decode_s2(&self, context: &Tensor, s1_ids: &Tensor) -> Tensor {
@@ -210,6 +277,46 @@ impl Kronos {
         let attn = self.dep_attn.forward(&sibling, context);
         let q_len = sibling.size()[1];
         let suffix = context.narrow(1, context.size()[1] - q_len, q_len);
+        self.proj_s2
+            .forward(&self.dep_norm.forward(&(suffix + attn)))
+    }
+
+    /// Cached dependency attention for a suffix query. Its key/value prefix grows with the trunk;
+    /// the caller must discard the entire `KvCache` when any earlier context token changes.
+    pub fn decode_s2_cached(&self, cache: &mut KvCache, s1_ids: &Tensor) -> Result<Tensor> {
+        let size = s1_ids.size();
+        if size.len() != 2
+            || size[0] != cache.context.size()[0]
+            || size[1] <= 0
+            || size[1] > cache.length
+        {
+            return Err(Error::Request(
+                "S2 query must be a nonempty suffix of the cached context".into(),
+            ));
+        }
+        self.prepare_s2_cache(cache)?;
+        let sibling = self.emb_s1.forward(s1_ids);
+        let attn = self.dep_attn.forward_cached(
+            &sibling,
+            cache.dependency.as_ref().expect("prepared dependency"),
+        );
+        let suffix = cache.context.narrow(1, cache.length - size[1], size[1]);
+        Ok(self
+            .proj_s2
+            .forward(&self.dep_norm.forward(&(suffix + attn))))
+    }
+
+    pub(crate) fn decode_s2_with_tables(
+        &self,
+        context: &Tensor,
+        s1_ids: &Tensor,
+        tables: &InferenceTables,
+    ) -> Tensor {
+        let sibling = self.emb_s1.forward(s1_ids);
+        let attn = self
+            .dep_attn
+            .forward_with_rope(&sibling, context, &tables.dependency);
+        let suffix = context.narrow(1, context.size()[1] - sibling.size()[1], sibling.size()[1]);
         self.proj_s2
             .forward(&self.dep_norm.forward(&(suffix + attn)))
     }
@@ -243,5 +350,47 @@ impl Kronos {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dependency_cache_matches_oracle_for_multirow_appends_and_suffix_queries() {
+        let _guard = tch::no_grad_guard();
+        let engine = crate::test_support::tiny_engine();
+        let model = &engine.model;
+        let s1 = Tensor::from_slice(&[0i64, 1, 2, 3, 2, 1, 3, 1, 0, 2, 0, 3, 1, 2]).view([2, 7]);
+        let s2 = (&s1 + 1).remainder(4);
+        let stamp = Tensor::zeros([2, 7, 5], (Kind::Int64, Device::Cpu));
+        let _ = stamp.narrow(2, 3, 2).fill_(1);
+        let mut cache = model.new_cache(2, 9);
+        let mut start = 0;
+        for length in [3, 2, 1, 1] {
+            let end = start + length;
+            let (_, context) = model
+                .decode_s1_cached(
+                    &s1.narrow(1, start, length),
+                    &s2.narrow(1, start, length),
+                    &stamp.narrow(1, start, length),
+                    &mut cache,
+                )
+                .unwrap();
+            let (_, oracle) = model.decode_s1_last(
+                &s1.narrow(1, 0, end),
+                &s2.narrow(1, 0, end),
+                &stamp.narrow(1, 0, end),
+            );
+            assert!(context.allclose(&oracle, 1e-5, 1e-6, false));
+            for query_len in [1, 2] {
+                let query = s1.narrow(1, end - query_len, query_len);
+                let actual = model.decode_s2_cached(&mut cache, &query).unwrap();
+                let expected = model.decode_s2(&oracle, &query);
+                assert!(actual.allclose(&expected, 1e-5, 1e-6, false));
+            }
+            start = end;
+        }
     }
 }

@@ -236,6 +236,16 @@ fn components_match_python() {
                 )
                 .expect("cache has room");
             cached_logits.push(logits);
+            let query_len = (start + len).min(2);
+            let query = ids1.narrow(1, start + len - query_len, query_len);
+            let s2_cached = engine.model.decode_s2_cached(&mut cache, &query).unwrap();
+            assert_close(
+                &label("appended dependency suffix"),
+                &s2_cached,
+                &engine.model.decode_s2(&context, &query),
+                MODEL_ATOL,
+                MODEL_RTOL,
+            );
             cached_context = context;
         }
         assert_close(
@@ -252,6 +262,19 @@ fn components_match_python() {
             MODEL_ATOL,
             MODEL_RTOL,
         );
+        for (key, query) in [
+            ("s2_logits_query", on("s2_query")),
+            ("s2_logits_full", ids1.shallow_clone()),
+        ] {
+            let actual = engine.model.decode_s2_cached(&mut cache, &query).unwrap();
+            assert_close(
+                &label(&format!("cached dependency {key}")),
+                &actual,
+                &t[key],
+                MODEL_ATOL,
+                MODEL_RTOL,
+            );
+        }
         // The cache never slides: rows beyond its capacity are refused.
         let over = engine.max_context - length + 1;
         assert!(engine

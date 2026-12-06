@@ -18,6 +18,7 @@ repository.
 ### Changed
 
 - Training on CSV bars builds each dataset item from arrays made once, about 17 times faster in the maintainers' measurement; items and dataset identities are bit-identical, so earlier runs still resume.
+- Rust engine: with `use_cache` the dependency layer's keys and values are cached as well, projected once for the history and then only for appended rows. In the maintainers' measurement the cached CPU forecast of the README benchmark request took about half the time over 60 bars, with no change on the GPU. Its S2 logits differ from Python's by up to 7e-6 (float rounding); the sampled tokens of every parity golden stay equal.
 
 ### Fixed
 
