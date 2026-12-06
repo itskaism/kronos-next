@@ -6,6 +6,7 @@ import torch
 from finetune_csv.preprocessing import validate_data_contract
 from kronos_ops.checkpoint_pairing import published_pair_problem
 from finetune.utils.predictor_options import resolve_s1_conditioning, resolve_predictor_precision
+from finetune.utils.adapters import resolve_adapter_filters
 
 
 DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "configs", "config_xauusd.yaml")
@@ -204,6 +205,7 @@ class CustomFinetuneConfig:
         self.persistent_workers = training_config.get('persistent_workers', False)
         self.adapter_rank = training_config.get('adapter_rank', 0)
         self.adapter_alpha = training_config.get('adapter_alpha', 1.0)
+        self.adapter_targets, self.adapter_layers = resolve_adapter_filters(training_config)
         
         model_paths = self.loader.get_model_paths()
         self.exp_name = model_paths.get('exp_name', 'default_experiment')
@@ -331,6 +333,8 @@ class CustomFinetuneConfig:
             'persistent_workers': self.persistent_workers,
             'adapter_rank': self.adapter_rank,
             'adapter_alpha': self.adapter_alpha,
+            'adapter_targets': self.adapter_targets,
+            'adapter_layers': self.adapter_layers,
             'pretrained_tokenizer_path': self.finetuned_tokenizer_path,
             'pretrained_predictor_path': self.pretrained_predictor_path,
             'save_path': self.basemodel_save_path,

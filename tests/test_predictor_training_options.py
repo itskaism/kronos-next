@@ -85,7 +85,8 @@ def make_recovery(tmp_path, options, resume=None, *, bind=True):
 def test_run_started_without_the_option_still_resumes(tmp_path):
     _, legacy = make_recovery(tmp_path, {}, bind=False)
     legacy.save()
-    _, resumed = make_recovery(tmp_path, {'s1_conditioning': 'sampled', 'predictor_precision': 'fp32'}, legacy.root)
+    _, resumed = make_recovery(tmp_path, {'s1_conditioning': 'sampled', 'predictor_precision': 'fp32',
+                                          'adapter_targets': None, 'adapter_layers': None}, legacy.root)
     assert resumed.identity_hash == legacy.identity_hash
     with pytest.raises(ValueError, match='identity mismatch'):
         make_recovery(tmp_path, {'s1_conditioning': 'teacher_forced'}, legacy.root)

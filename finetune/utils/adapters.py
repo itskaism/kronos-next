@@ -8,6 +8,27 @@ from torch import nn
 from safetensors.torch import save_file
 from .exact_resume import ExactResume, file_digest, state_digest, unwrap
 
+ADAPTER_TARGETS = ('q_proj', 'k_proj', 'v_proj', 'out_proj', 'w1', 'w2', 'w3')
+
+
+def resolve_adapter_filters(config):
+    """Validate explicit leaf-module and zero-based transformer-block filters."""
+    cfg = config if isinstance(config, dict) else vars(config)
+    names, layers = cfg.get('adapter_targets'), cfg.get('adapter_layers')
+    if names is not None:
+        if (not isinstance(names, (list, tuple)) or not names
+                or any(type(name) is not str or name not in ADAPTER_TARGETS for name in names)
+                or len(set(names)) != len(names)):
+            raise ValueError(f'adapter_targets must be distinct supported module names: {ADAPTER_TARGETS}')
+        names = sorted(names)
+    if layers is not None:
+        if (not isinstance(layers, (list, tuple)) or not layers
+                or any(type(index) is not int or index < 0 for index in layers)
+                or len(set(layers)) != len(layers)):
+            raise ValueError('adapter_layers must be distinct nonnegative transformer block indices')
+        layers = sorted(layers)
+    return names, layers
+
 
 class LowRankLinear(nn.Module):
     def __init__(self, base, rank, alpha):
@@ -27,21 +48,44 @@ def inject_adapters(model, config):
     rank = cfg.get('adapter_rank', 0)
     if type(rank) is not int or rank < 0:
         raise ValueError('adapter_rank must be a nonnegative integer')
+    target_names, selected_layers = resolve_adapter_filters(cfg)
     if not rank:
+        if target_names is not None or selected_layers is not None:
+            raise ValueError('adapter_targets and adapter_layers require adapter_rank > 0')
         return model
     alpha = cfg.get('adapter_alpha', float(rank))
     if not isinstance(alpha, (int, float)) or not math.isfinite(alpha) or alpha <= 0:
         raise ValueError('adapter_alpha must be finite and positive')
     if hasattr(model, '_adapter_lineage'):
         raise ValueError('Adapters already injected')
+    if selected_layers is not None:
+        depth = len(getattr(model, 'transformer', ()))
+        if any(index >= depth for index in selected_layers):
+            raise ValueError('adapter_layers contains an index outside the predictor transformer')
+    names = set(ADAPTER_TARGETS if target_names is None else target_names)
+
+    def selected(name):
+        if selected_layers is None:
+            return True
+        parts = name.split('.')
+        return len(parts) > 2 and parts[0] == 'transformer' and parts[1].isdigit() and int(parts[1]) in selected_layers
+
     targets = [(name, layer) for name, layer in model.named_modules()
-               if isinstance(layer, nn.Linear) and name.rsplit('.', 1)[-1] in {'q_proj', 'k_proj', 'v_proj', 'out_proj', 'w1', 'w2', 'w3'}]
+               if isinstance(layer, nn.Linear) and name.rsplit('.', 1)[-1] in names and selected(name)]
     if not targets:
         raise ValueError('Predictor has no supported adapter targets')
+    found = {name.rsplit('.', 1)[-1] for name, _ in targets}
+    if target_names is not None and found != names:
+        raise ValueError(f'Requested adapter_targets did not match selected layers: {sorted(names - found)}')
     if any(rank > min(layer.in_features, layer.out_features) for _, layer in targets):
         raise ValueError('adapter_rank exceeds a target dimension')
     lineage = {'schema': 1, 'kind': 'lora', 'base_state_sha256': state_digest(model), 'rank': rank, 'alpha': alpha,
                'targets': [name for name, _ in targets]}
+    # Lineage is part of the resume identity; unfiltered runs keep the earlier lineage.
+    if target_names is not None:
+        lineage['target_modules'] = target_names
+    if selected_layers is not None:
+        lineage['transformer_layers'] = selected_layers
     if getattr(model, 'timeframes', ()):
         lineage['conditioning'] = model.conditioning_identity
     model.requires_grad_(False)

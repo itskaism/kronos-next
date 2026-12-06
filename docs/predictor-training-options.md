@@ -58,3 +58,32 @@ along with finite gradients, later forecast metrics and pause/resume behavior.
 The CUDA test is skipped on machines without native BF16. CPU objective tests
 and capability-rejection tests are not GPU performance evidence. No speed or
 accuracy improvement is asserted without those measurements.
+
+## LoRA target selection
+
+`adapter_targets` optionally lists projection leaf names from `q_proj`,
+`k_proj`, `v_proj`, `out_proj`, `w1`, `w2`, `w3`. `adapter_layers` optionally
+lists zero-based indices of predictor transformer blocks:
+
+```yaml
+training:
+  adapter_rank: 8
+  adapter_alpha: 8
+  adapter_targets: [q_proj, v_proj]
+  adapter_layers: [2, 3]
+```
+
+Omitting both filters retains the historical set of attention, feed-forward and
+dependency-layer adapters. An explicit block list selects **only** those
+transformer blocks, excluding the separate dependency layer. Every requested
+module name must match; unsupported names, duplicate/out-of-range blocks, empty
+lists and filters with rank zero fail before the model is frozen or modified.
+Timeframe embeddings retain their existing trainable behavior on conditioned
+models. `adapter_lineage.json` records every resolved module path and, when
+set, the requested filters; exact resume binds the filters when they are set, so
+LoRA runs started without them still resume.
+
+Use a small declared grid (for example rank 4/8 and attention-only versus
+attention-plus-FFN) after fixing the data/selection protocol. More trainable
+parameters are not evidence of a better forecast. Merge tests check inference
+algebra; real-data comparisons are still required to choose a target set.
