@@ -531,6 +531,60 @@ class MultiHeadCrossAttentionWithRoPE(nn.Module):
         attn_output = attn_output.transpose(1, 2).contiguous().view(batch_size, q_len, self.d_model)
         return self.resid_dropout(self.out_proj(attn_output))
 
+    def cache_context(self, context, cache, capacity):
+        """Project only new rows of an unchanged, append-only hidden context.
+
+The caller owns this cache and must discard it whenever the context slides,
+normalization changes or the model changes. Keys retain their absolute rotary
+positions within this request; dropping an old key is not a valid slide.
+"""
+        if self.training:
+            raise ValueError("Cross-attention caching requires eval mode.")
+        batch, end, width = context.shape
+        if width != self.d_model or end > capacity or end < 1:
+            raise ValueError("Cross-attention context exceeds its cache capacity or has invalid shape.")
+        start = 0 if cache is None else cache["length"]
+        if start > end:
+            raise ValueError("Cross-attention cache cannot slide; recompute the context oracle.")
+        if cache is not None and (cache["key"].shape != (batch, self.n_heads, capacity, self.head_dim)
+                                  or cache["key"].device != context.device):
+            raise ValueError("Cross-attention cache shape or device changed.")
+        if start < end:
+            added = context[:, start:end]
+            key = self.k_proj(added).view(batch, end - start, self.n_heads, self.head_dim).transpose(1, 2)
+            value = self.v_proj(added).view(batch, end - start, self.n_heads, self.head_dim).transpose(1, 2)
+            if cache is None:
+                cache = {"key": key.new_empty(batch, self.n_heads, capacity, self.head_dim),
+                         "value": value.new_empty(batch, self.n_heads, capacity, self.head_dim), "length": 0}
+            elif key.dtype != cache["key"].dtype:
+                raise ValueError("Cross-attention cache precision changed.")
+            cos, _, signed_sin = self.rotary._tables(key, end)
+            key = self.rotary.rotate(key, cos[..., start:end, :].to(key.dtype),
+                                     signed_sin[..., start:end, :].to(key.dtype))
+            cache["key"][:, :, start:end] = key
+            cache["value"][:, :, start:end] = value
+            cache["length"] = end
+        return cache
+
+    def forward_cached(self, query, context, cache, capacity):
+        """Suffix cross-attention using request-owned projected context rows."""
+        cache = self.cache_context(context, cache, capacity)
+        batch, q_len, _ = query.shape
+        end = cache["length"]
+        if not 0 < q_len <= end or batch != context.shape[0]:
+            raise ValueError("Cross-attention queries must be a nonempty context suffix.")
+        q = self.q_proj(query).view(batch, q_len, self.n_heads, self.head_dim).transpose(1, 2)
+        if q.dtype != cache["key"].dtype:
+            raise ValueError("Cross-attention cache precision changed.")
+        cos, _, signed_sin = self.rotary._tables(q, end)
+        q = self.rotary.rotate(q, cos[..., end - q_len:end, :].to(q.dtype),
+                              signed_sin[..., end - q_len:end, :].to(q.dtype))
+        mask = None if q_len == 1 and _all_visible_mask_droppable(q, 0.0) else _causal_allow_mask(q_len, end, q.device)
+        out = F.scaled_dot_product_attention(q, cache["key"][:, :, :end], cache["value"][:, :, :end],
+                                            attn_mask=mask, dropout_p=0.0, is_causal=False)
+        out = out.transpose(1, 2).contiguous().view(batch, q_len, self.d_model)
+        return self.out_proj(out), cache
+
 
 class HierarchicalEmbedding(nn.Module):
     def __init__(self, s1_bits, s2_bits, d_model=256):
@@ -595,6 +649,10 @@ class DependencyAwareLayer(nn.Module):
             key_padding_mask=key_padding_mask
         )
         return self.norm(hidden_states[:, -sibling_embed.shape[1]:, :] + attn_out)
+
+    def forward_cached(self, hidden_states, sibling_embed, cache, capacity):
+        attn_out, cache = self.cross_attn.forward_cached(sibling_embed, hidden_states, cache, capacity)
+        return self.norm(hidden_states[:, -sibling_embed.shape[1]:, :] + attn_out), cache
 
 
 class TransformerBlock(nn.Module):

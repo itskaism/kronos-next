@@ -40,7 +40,7 @@ _REVIEWED_REFLECTION_FILES = {
     "kronos_ops/forecast_receipt.py": "3e859828183f305b8b033baa8ab4929a3986db545838ff17438e576eeb813aa3",
     "kronos_ops/local_io.py": "648414df72b6bb2ea9da78a96e5f6ab0994d61776ba4390343b3caf3087d051f",
     "kronos_ops/research_training.py": "14e2727d12358387c19781f0554cc31a6725c99e9c0bbe9be4ded830ce90cab7",
-    "model/kronos.py": "fb0ebc9680d6023f2a1eda9d37d3bc5e38b42854903c7a793109e9d1883b89be",
+    "model/kronos.py": "cb59610148a615df18746c13a7467e993bb0aefa7e991048033a2bdeb7aabed4",
     "model/onnx_backend.py": "9a7ee9de5dff2cee437373d6f575a800ca9f1e591d816aa854ae2a490fef9f64",
 }
 _RESTRICTED_REFLECTION_NAMES = frozenset(

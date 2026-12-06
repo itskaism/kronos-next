@@ -21,6 +21,7 @@ repository.
 - Opt-in residual calibration scoped by instrument, timeframe and horizon (`kronos_ops.scoped_calibration`), with explicit label/scale availability, one target per scoped origin, provenance checks, volatility-scaled residuals and empirical distribution scoring. Legacy calibration APIs remain unchanged.
 - Immutable revision pins and separate evidence manifests for every advertised released checkpoint pair. Additional CI verification downloads and hashes the mini/2k and base/base-tokenizer artifacts before issuing integrity receipts; source observations distinguish small-file bytes from publisher-declared weight hashes.
 - A stable `kronos_next` import facade aliases existing core classes without changing legacy imports or checkpoint identities. Wheel contents and isolated import smoke checks include the facade.
+- The opt-in Python KV path also caches dependency-layer key/value projections, shares their first prefill across paths and discards them when the context slides. The cached projections round differently in the last bits, so a cached request can, rarely, sample a different token than before.
 
 ### Changed
 

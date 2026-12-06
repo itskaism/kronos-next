@@ -413,7 +413,16 @@ class Kronos(_CheckpointConfigRequired, nn.Module, PyTorchModelHubMixin):
         return self.head.cond_forward(x2)
 
     supports_kv_cache = True
+    supports_s2_cache = True
     backend = "torch"
+
+    def prepare_s2_cache(self, context, cache, capacity):
+        return self.dep_layer.cross_attn.cache_context(context, cache, capacity)
+
+    def decode_s2_cached(self, context, s1_ids, cache, capacity):
+        sibling_embed = self.embedding.emb_s1(s1_ids)
+        x2, cache = self.dep_layer.forward_cached(context, sibling_embed, cache, capacity)
+        return self.head.cond_forward(x2), cache
 
     def decode_s1_last(self, s1_ids, s2_ids, stamp=None):
         """Project only the final row while preserving the full s2 context."""
@@ -622,6 +631,7 @@ def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context
         stamps = torch.cat([x_stamp, y_stamp], dim=1).repeat_interleave(sample_count, dim=0)
         cache = None
         cached = use_cache and getattr(model, "supports_kv_cache", False)
+        cached_s2 = cached and getattr(model, "supports_s2_cache", False)
         for i in (trange(pred_len) if verbose else range(pred_len)):
             end = history + i
             start = max(0, end - max_context)
@@ -629,6 +639,8 @@ def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context
                 logits, context, cache = model.decode_s1_cached(
                     initial_pre[:, start:], initial_post[:, start:], x_stamp[:, start:],
                     None, max_context)
+                if cached_s2:
+                    cache["dependency"] = model.prepare_s2_cache(context, None, max_context)
                 logits = logits.repeat_interleave(sample_count, dim=0)
                 if sample_count > 1:
                     if "timeframe_ids" in cache:
@@ -638,7 +650,8 @@ def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context
                     expanded = old_context.new_empty(batch * sample_count, max_context, old_context.shape[-1])
                     expanded[:, :length] = old_context[:, :length].repeat_interleave(sample_count, dim=0)
                     cache["context"] = expanded
-                    for layer_cache in cache["layers"]:
+                    projected_caches = cache["layers"] + ([cache["dependency"]] if cached_s2 else [])
+                    for layer_cache in projected_caches:
                         for key in ("key", "value"):
                             old = layer_cache[key]
                             expanded = old.new_empty(batch * sample_count, *old.shape[1:])
@@ -656,7 +669,11 @@ def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context
                 decode = getattr(model, "decode_s1_last", model.decode_s1)
                 logits, context = decode(full_pre[:, start:end], full_post[:, start:end], stamps[:, start:end])
             sample_pre = sample_from_logits(logits[:, -1], T, top_k, top_p, generator=generator)
-            logits_post = model.decode_s2(context, sample_pre)
+            if cached_s2 and cache is not None:
+                logits_post, cache["dependency"] = model.decode_s2_cached(
+                    context, sample_pre, cache["dependency"], max_context)
+            else:
+                logits_post = model.decode_s2(context, sample_pre)
             sample_post = sample_from_logits(logits_post[:, -1], T, top_k, top_p, generator=generator)
             full_pre[:, end] = sample_pre[:, 0]
             full_post[:, end] = sample_post[:, 0]
@@ -915,6 +932,7 @@ class KronosPredictor:
             "backend": getattr(self.model, "backend", "torch"),
             "execution_provider": getattr(self.model, "execution_provider", None),
             "cache": {"requested": use_cache, "used": cached, "shared_prefill": cached,
+                      "dependency_kv": cached and bool(getattr(self.model, "supports_s2_cache", False)),
                       "append_steps": max(0, min(pred_len - 1, self.max_context - history)) if cached else 0,
                       "oracle_steps": max(0, pred_len - max(1, self.max_context - history + 1)) if cached else pred_len,
                       "policy": "append-only; full oracle recomputation after context slides"},

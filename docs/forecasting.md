@@ -194,7 +194,12 @@ normalization, ordered context/target timestamps, and backend. Caller-supplied
 Native inference shares tokenizer encoding across paths and projects only the
 last s1 vocabulary row. `use_cache=False` is the default. Explicit
 `use_cache=True` enables request-local append-only KV caching; it recomputes
-after the context window slides. Caching consumes additional memory. In the
+after the context window slides. The dependency-aware `s2` head also retains
+projected keys and values: its initial context is projected once per series,
+then only appended rows are projected. Metadata records this as `dependency_kv`.
+Both caches are discarded together at a slide; neither is reused across
+different live market windows or normalization statistics.
+Caching consumes additional memory. In the
 maintainers' measurement (Kronos-small, 400 context bars, 60 forecast bars,
 10 paths, on a busy machine) a forecast took about 1.2 s with the cache and
 1.4 to 1.7 s without it on an RTX 4090, and about 4.5 s against about 100 s

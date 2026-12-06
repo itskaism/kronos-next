@@ -112,6 +112,26 @@ def test_checkpoint_cached_paths_match_equation_reference(checkpoint_models, con
     np.testing.assert_allclose(result.raw_paths[0, 0], expected, rtol=1e-5, atol=0)
 
 
+def test_checkpoint_dependency_cache_matches_equation_reference(checkpoint_models):
+    """Projected prefix reuse retains the pinned head's causal suffix positions."""
+    model = checkpoint_models["checkpoint"]
+    tw, tc, mw, mc = _reference_inputs(checkpoint_models)
+    bars = synthetic_bars(264)
+    values = bars[FEATURE_NAMES].to_numpy(dtype=np.float32)
+    normalized = torch.from_numpy(np.clip((values - values.mean(axis=0)) /
+                                         (values.std(axis=0) + 1e-5), -5, 5))[None]
+    stamps = reference.time_features(bars["timestamps"])
+    with torch.no_grad():
+        pre, post = reference.encode(tw, tc, normalized)
+        logits, context = reference.decode_s1(mw, mc, pre, post, stamps)
+        cache = None
+        for end in (256, 257, 264):
+            siblings = logits[:, end - 2:end].argmax(dim=-1)
+            expected = reference.decode_s2(mw, context[:, :end], siblings)
+            actual, cache = model.decode_s2_cached(context[:, :end], siblings, cache, 512)
+            torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-5)
+
+
 def test_reference_attention_has_hand_calculated_causal_suffix_outputs():
     # Zero Q makes every allowed key equiprobable: suffix rows see 2 then 3
     # keys. This example independently detects a top-left cross-attention mask.
