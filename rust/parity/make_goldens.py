@@ -9,14 +9,16 @@ holds:
 
 * ``components.safetensors``: the normalised context and its stamps exactly as ``KronosPredictor``
   hands them to ``auto_regressive_inference``; tokenizer ids and decode; predictor ``decode_s1``
-  logits and context; ``decode_s2`` logits for one query and for a full-length query.
+  logits and context; ``decode_s2`` logits for one query and for a full-length query; and the KV
+  cache path ``decode_s1_cached``: a prefill, single-row appends and one multi-row append.
 * ``sampler.safetensors``: fixed logits and uniforms; per setting, the filtered probabilities of
   ``sample_from_logits`` and the ids an inverse-CDF draw takes with those uniforms.
 * ``forecast_<case>.safetensors``: ``KronosPredictor.forecast`` outputs (raw and repaired paths, mean
   frame, sampled ids). Greedy cases use the repository sampler unchanged (``top_k=1`` leaves one
   token, so the torch generator does not matter). Uniform cases replace ``torch.multinomial`` by the
   inverse-CDF draw over the repository's own filtered probabilities, fed with recorded uniforms, so
-  the Rust engine can replay the same draws; everything else is the repository code path.
+  the Rust engine can replay the same draws; everything else is the repository code path. Every case
+  runs once with ``use_cache=False`` and once, as ``<case>_cache``, with ``use_cache=True``.
 
 ``meta.json`` records versions, the checkpoint folders and hashes, and the parameters of every case.
 """
@@ -41,6 +43,9 @@ from model import KronosPredictor
 
 BAR_COUNT = 600
 MAX_CONTEXT = 512
+# Rows of the KV cache component golden: prefill, then single-row appends, then one last chunk.
+CACHE_PREFILL = 392
+CACHE_CHUNK = 4
 SAMPLER_SETTINGS = [
     {"name": "plain", "T": 1.0, "top_k": 0, "top_p": 1.0},
     {"name": "top_p", "T": 1.0, "top_k": 0, "top_p": 0.9},
@@ -51,16 +56,25 @@ SAMPLER_SETTINGS = [
 
 
 def forecast_cases(device: str) -> list[dict]:
-    """Requests per device; the CPU cases are shorter to keep the run time low."""
+    """Requests per device; the CPU cases are shorter to keep the run time low.
+
+    ``uniform_cross`` starts below ``max_context`` and crosses it: with the cache, the first steps
+    append to it, then the window slides and the remaining steps recompute it.
+    """
     gpu = device == "cuda"
-    return [
+    cases = [
         {"name": "greedy_400", "history": [0, 400], "pred_len": 60 if gpu else 16, "sample_count": 1,
          "T": 1.0, "top_k": 1, "top_p": 1.0, "sampler": "repository"},
         {"name": "uniform_400", "history": [0, 400], "pred_len": 60 if gpu else 8,
          "sample_count": 10 if gpu else 4, "T": 1.0, "top_k": 0, "top_p": 0.9, "sampler": "inverse_cdf"},
         {"name": "greedy_slide", "history": [0, 520], "pred_len": 8 if gpu else 4, "sample_count": 1,
          "T": 1.0, "top_k": 1, "top_p": 1.0, "sampler": "repository"},
+        {"name": "uniform_cross", "history": [0, 500 if gpu else 508], "pred_len": 20 if gpu else 8,
+         "sample_count": 4 if gpu else 2, "T": 1.0, "top_k": 0, "top_p": 0.9, "sampler": "inverse_cdf"},
     ]
+    plain = [dict(case, use_cache=False) for case in cases]
+    cached = [dict(case, name=f"{case['name']}_cache", use_cache=True) for case in cases]
+    return plain + cached
 
 
 def wall_seconds(timestamps: pd.Series) -> np.ndarray:
@@ -140,7 +154,12 @@ def run_forecast(predictor, bars, case, uniforms):
         result = predictor.forecast(
             history[["open", "high", "low", "close", "volume", "amount"]],
             history["timestamps"], future, horizon, T=case["T"], top_k=case["top_k"],
-            top_p=case["top_p"], sample_count=case["sample_count"], verbose=False, seed=0)
+            top_p=case["top_p"], sample_count=case["sample_count"], verbose=False, seed=0,
+            use_cache=case["use_cache"])
+    cache = result.metadata["cache"]
+    if cache["used"] != case["use_cache"]:
+        raise SystemExit(f"{case['name']}: cache requested {case['use_cache']}, used {cache['used']}")
+    case["python_cache"] = cache
     draws = torch.stack(recorder.draws).view(horizon, 2, case["sample_count"])
     normalization = result.metadata["series"][0]["normalization"]
     tensors = {
@@ -167,11 +186,26 @@ def components(model, tokenizer, x_norm, x_stamp):
     stamp = x_stamp.long()
     s1_logits, context = model.decode_s1(s1, s2, stamp)
     query = s1_logits[:, -1].argmax(-1, keepdim=True)
+    # KV cache: prefill of the first CACHE_PREFILL rows, single-row appends up to CACHE_CHUNK rows
+    # before the end, then one multi-row append (the masked branch of forward_cached).
+    length = s1.shape[1]
+    logits, cached_context, cache = model.decode_s1_cached(
+        s1[:, :CACHE_PREFILL], s2[:, :CACHE_PREFILL], stamp[:, :CACHE_PREFILL], None, MAX_CONTEXT)
+    appended = [logits]
+    for row in range(CACHE_PREFILL, length - CACHE_CHUNK):
+        logits, cached_context, cache = model.decode_s1_cached(
+            s1[:, row:row + 1], s2[:, row:row + 1], stamp[:, row:row + 1], cache, MAX_CONTEXT)
+        appended.append(logits)
+    tail = slice(length - CACHE_CHUNK, length)
+    logits, cached_context, cache = model.decode_s1_cached(
+        s1[:, tail], s2[:, tail], stamp[:, tail], cache, MAX_CONTEXT)
+    appended.append(logits)
     return {
         "x_norm": x_norm, "x_stamp": stamp, "s1_ids": s1, "s2_ids": s2, "decoded": decoded,
         "s1_logits": s1_logits, "context": context, "s2_query": query,
         "s2_logits_query": model.decode_s2(context, query),
         "s2_logits_full": model.decode_s2(context, s1),
+        "cached_s1_logits": torch.cat(appended, 1), "cached_context": cached_context.clone(),
     }
 
 
@@ -215,6 +249,7 @@ def main() -> None:
     meta = {
         "python": platform.python_version(), "torch": torch.__version__, "numpy": np.__version__,
         "checkpoints": checkpoints, "bars": BAR_COUNT, "max_context": MAX_CONTEXT, "clip": 5.0,
+        "cache_prefill": CACHE_PREFILL, "cache_chunk": CACHE_CHUNK,
         "sampler_settings": SAMPLER_SETTINGS, "devices": {},
     }
     for device in devices:

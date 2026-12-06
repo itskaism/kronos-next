@@ -214,6 +214,56 @@ fn components_match_python() {
             MODEL_RTOL,
         );
 
+        // KV cache (`decode_s1_cached`): prefill, single-row appends, then one multi-row append.
+        let (ids1, ids2, stamp) = (on("s1_ids"), on("s2_ids"), on("x_stamp"));
+        let length = ids1.size()[1];
+        let prefill = g.meta["cache_prefill"].as_i64().unwrap();
+        let chunk = g.meta["cache_chunk"].as_i64().unwrap();
+        let mut segments = vec![(0, prefill)];
+        segments.extend((prefill..length - chunk).map(|row| (row, 1)));
+        segments.push((length - chunk, chunk));
+        let mut cache = engine.model.new_cache(1, engine.max_context);
+        let mut cached_logits = Vec::new();
+        let mut cached_context = Tensor::new();
+        for (start, len) in segments {
+            let (logits, context) = engine
+                .model
+                .decode_s1_cached(
+                    &ids1.narrow(1, start, len),
+                    &ids2.narrow(1, start, len),
+                    &stamp.narrow(1, start, len),
+                    &mut cache,
+                )
+                .expect("cache has room");
+            cached_logits.push(logits);
+            cached_context = context;
+        }
+        assert_close(
+            &label("cached_s1_logits"),
+            &Tensor::cat(&cached_logits, 1),
+            &t["cached_s1_logits"],
+            MODEL_ATOL,
+            MODEL_RTOL,
+        );
+        assert_close(
+            &label("cached_context"),
+            &cached_context,
+            &t["cached_context"],
+            MODEL_ATOL,
+            MODEL_RTOL,
+        );
+        // The cache never slides: rows beyond its capacity are refused.
+        let over = engine.max_context - length + 1;
+        assert!(engine
+            .model
+            .decode_s1_cached(
+                &ids1.narrow(1, 0, over),
+                &ids2.narrow(1, 0, over),
+                &stamp.narrow(1, 0, over),
+                &mut cache,
+            )
+            .is_err());
+
         // Negative control: one changed context token must fail the logits comparison.
         let perturbed = on("s1_ids").copy();
         let _ = perturbed.narrow(1, 200, 1).fill_(17);
@@ -314,7 +364,7 @@ fn case(g: &Goldens, spec: &Value, tensors: &HashMap<String, Tensor>) -> Case {
                 top_p: spec["top_p"].as_f64().unwrap(),
             },
             future_wall_seconds: wall[end..end + pred_len as usize].to_vec(),
-            use_cache: false,
+            use_cache: spec["use_cache"].as_bool().unwrap(),
         },
         uniforms,
     }
@@ -398,7 +448,26 @@ fn forecasts_match_python() {
                 FORECAST_RTOL,
             );
 
-            if case_name == "greedy_400" {
+            if c.request.use_cache {
+                // The cache must not change any draw: the same uniforms give the same ids without it.
+                let mut plain = c.request.clone();
+                plain.use_cache = false;
+                let out_plain = engine
+                    .forecast(&c.series, &plain, source(&c).as_mut())
+                    .expect("forecast runs");
+                assert_exact(
+                    &label("s1_tokens cache on against off"),
+                    &tokens(&out.s1_tokens),
+                    &tokens(&out_plain.s1_tokens),
+                );
+                assert_exact(
+                    &label("s2_tokens cache on against off"),
+                    &tokens(&out.s2_tokens),
+                    &tokens(&out_plain.s2_tokens),
+                );
+            }
+
+            if case_name.starts_with("greedy_400") {
                 // Negative control: the last close 1% higher must fail the comparison.
                 let mut perturbed = c.series.clone();
                 perturbed.values.last_mut().unwrap()[3] *= 1.01;
