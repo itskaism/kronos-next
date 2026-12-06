@@ -4,6 +4,7 @@ Not a timing measurement; it checks which backward passes synchronize and that
 deferring synchronization leaves gradients and parameters unchanged.
 """
 import contextlib
+import gc
 import logging
 from pathlib import Path
 from types import SimpleNamespace
@@ -132,6 +133,10 @@ def _rank(rank, rendezvous, root, pipeline, accumulation_steps):
         # Drain tensor collectives on both ranks before Gloo worker teardown.
         dist.barrier()
     finally:
+        # The wrapped models sit in reference cycles through their recording hooks. Free them, and
+        # their reducers, while the process group still exists; a reducer that outlives the group
+        # can abort the process at exit.
+        gc.collect()
         dist.destroy_process_group()
 
 
