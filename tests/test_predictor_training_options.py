@@ -1,6 +1,7 @@
 """Real tiny-model objective controls; no pretrained weights or training claims."""
 import copy
 import json
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +10,7 @@ import torch
 from finetune.utils.adapters import export_inference
 from finetune.utils.exact_resume import ExactResume, file_digest
 from finetune.utils.predictor_options import bind_predictor_options, predictor_forward, resolve_s1_conditioning
+from finetune.utils.predictor_options import encode_frozen, predictor_autocast, resolve_predictor_precision, validate_predictor_precision
 from tests.test_core_numerics import tiny_pair
 
 
@@ -92,3 +94,74 @@ def test_objective_is_bound_to_resume_and_export(tmp_path):
     options = json.loads((tmp_path / 'export' / 'training_options.json').read_text())
     assert options == model._predictor_training_options
     assert options['validation_s1_conditioning'] == 'teacher_forced'
+    assert options['predictor_precision'] == 'fp32'
+    assert options['tokenizer_precision'] == options['validation_precision'] == 'fp32'
+
+
+@pytest.mark.parametrize('value', ['fp16', 'auto', None, True, 16])
+def test_unsupported_precision_is_rejected(value):
+    with pytest.raises(ValueError, match='predictor_precision'):
+        resolve_predictor_precision({'predictor_precision': value})
+
+
+def test_bf16_has_no_cpu_fallback():
+    with pytest.raises(RuntimeError, match='native BF16'):
+        validate_predictor_precision('bf16', 'cpu')
+
+
+def test_bf16_rejects_emulation_and_checks_selected_device(monkeypatch):
+    observed = []
+    monkeypatch.setattr(torch.cuda, 'is_available', lambda: True)
+    monkeypatch.setattr(torch.cuda, 'device', lambda device: observed.append(str(device)) or nullcontext())
+    def unsupported(*, including_emulation):
+        assert including_emulation is False
+        return False
+    monkeypatch.setattr(torch.cuda, 'is_bf16_supported', unsupported)
+    with pytest.raises(RuntimeError, match='selected CUDA device'):
+        validate_predictor_precision('bf16', 'cuda:2')
+    assert observed == ['cuda:2']
+
+
+def test_parameter_dtype_cannot_silently_change_optimizer_precision():
+    model, _ = tiny_pair(dropout=0.)
+    model.half()
+    with pytest.raises(ValueError, match='FP32 parameters'):
+        bind_predictor_options(model, {})
+
+
+def test_frozen_encoding_disables_ambient_autocast_and_preserves_tokens():
+    _, tokenizer = tiny_pair(dropout=0.)
+    tokenizer.eval().requires_grad_(False)
+    values = torch.randn(2, 5, 6)
+    expected = encode_frozen(tokenizer, values)
+    with torch.autocast('cpu', dtype=torch.bfloat16):
+        actual = encode_frozen(tokenizer, values)
+        with predictor_autocast('cpu', 'fp32'):
+            assert not torch.is_autocast_enabled('cpu')
+    for left, right in zip(expected, actual):
+        assert torch.equal(left, right)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason='Requires actual native BF16 CUDA hardware')
+def test_native_bf16_predictor_step_keeps_tokenizer_and_optimizer_fp32():
+    if not torch.cuda.is_bf16_supported(including_emulation=False):
+        pytest.skip('Selected CUDA device has no native BF16')
+    model, tokenizer = tiny_pair(dropout=0., device='cuda')
+    tokenizer.eval().requires_grad_(False)
+    bind_predictor_options(model, {'predictor_precision': 'bf16'})
+    values = torch.randn(2, 5, 6, device='cuda')
+    first, second = encode_frozen(tokenizer, values)
+    stamps = torch.ones(2, 4, 5, device='cuda')
+    optimizer = torch.optim.AdamW(model.parameters(), lr=.001)
+    with predictor_autocast('cuda', 'bf16'):
+        logits = predictor_forward(model, first[:, :-1], second[:, :-1], stamps,
+                                   first[:, 1:], policy='teacher_forced')
+        assert logits[0].dtype == torch.bfloat16
+        loss = model.head.compute_loss(*logits, first[:, 1:], second[:, 1:])[0]
+    assert loss.dtype == torch.float32 and torch.isfinite(loss)
+    loss.backward()
+    optimizer.step()
+    assert all(parameter.dtype == torch.float32 for parameter in model.parameters())
+    assert all(parameter.dtype == torch.float32 for parameter in tokenizer.parameters())
+    assert all(parameter.grad is None for parameter in tokenizer.parameters())
+    assert all(state['exp_avg'].dtype == torch.float32 for state in optimizer.state.values())

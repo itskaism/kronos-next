@@ -1,6 +1,9 @@
 """Explicit predictor objectives, shared by the CSV and Qlib trainers."""
 
+import torch
+
 S1_CONDITIONING = ("sampled", "teacher_forced")
+PREDICTOR_PRECISIONS = ("fp32", "bf16")
 
 
 def resolve_s1_conditioning(config):
@@ -12,17 +15,61 @@ def resolve_s1_conditioning(config):
     return policy
 
 
+def resolve_predictor_precision(config):
+    values = config if isinstance(config, dict) else vars(config)
+    precision = values.get("predictor_precision", "fp32")
+    if precision not in PREDICTOR_PRECISIONS:
+        raise ValueError("predictor_precision must be fp32 or bf16")
+    return precision
+
+
+def validate_predictor_precision(precision, device):
+    """Refuse emulation/CPU fallback for the opt-in CUDA BF16 mode."""
+    if precision not in PREDICTOR_PRECISIONS:
+        raise ValueError("predictor_precision must be fp32 or bf16")
+    device = torch.device(device)
+    if precision == "bf16":
+        if device.type != "cuda" or not torch.cuda.is_available():
+            raise RuntimeError("predictor_precision=bf16 requires a CUDA device with native BF16 support")
+        with torch.cuda.device(device):
+            if not torch.cuda.is_bf16_supported(including_emulation=False):
+                raise RuntimeError("predictor_precision=bf16 requires native BF16 support on the selected CUDA device")
+
+
+def predictor_autocast(device, precision):
+    """Autocast only predictor forward/loss; parameters and optimizer stay FP32."""
+    if precision not in PREDICTOR_PRECISIONS:
+        raise ValueError("predictor_precision must be fp32 or bf16")
+    return torch.autocast(device_type=torch.device(device).type, dtype=torch.bfloat16,
+                          enabled=precision == "bf16")
+
+
+def encode_frozen(tokenizer, values):
+    """Keep binary tokenizer decisions outside ambient mixed precision."""
+    with torch.no_grad(), torch.autocast(device_type=values.device.type, enabled=False):
+        return tokenizer.encode(values.float(), half=True)
+
+
 def bind_predictor_options(model, config):
     """Record resolved objectives in recovery identity and inference exports."""
     policy = resolve_s1_conditioning(config)
+    precision = resolve_predictor_precision(config)
     values = config if isinstance(config, dict) else vars(config)
     values["s1_conditioning"] = policy
+    values["predictor_precision"] = precision
     module = model.module if hasattr(model, "module") else model
+    validate_predictor_precision(precision, next(module.parameters()).device)
+    if any(parameter.is_floating_point() and parameter.dtype != torch.float32 for parameter in module.parameters()):
+        raise ValueError("Predictor training requires FP32 parameters; predictor_precision controls autocast only")
     module._predictor_training_options = {
         "schema": 1,
         "s1_conditioning": policy,
         "validation_s1_conditioning": "teacher_forced",
         "validation_metric": "owned_target_token_cross_entropy",
+        "predictor_precision": precision,
+        "parameter_precision": "fp32",
+        "tokenizer_precision": "fp32",
+        "validation_precision": "fp32",
     }
     return policy
 

@@ -31,7 +31,7 @@ try:
 except ImportError:  # Support package-style imports in tests/tools.
     from .preprocessing import normalize_window_with_past_stats, load_csv_frame
 from finetune_csv.multitimeframe import EPOCH_SEED_STRIDE
-from finetune.utils.predictor_options import bind_predictor_options, predictor_forward
+from finetune.utils.predictor_options import bind_predictor_options, predictor_forward, predictor_autocast, encode_frozen
 
 
 class CustomKlineDataset(Dataset):
@@ -404,7 +404,8 @@ def train_model(model, tokenizer, device, config, save_dir, logger, *, progress_
     rank = dist.get_rank() if use_ddp else 0
     world_size = dist.get_world_size() if use_ddp else 1
     
-    tokenizer.eval().requires_grad_(False)
+    tokenizer.float().eval().requires_grad_(False)
+    precision = config.predictor_precision
     train_loader, val_loader, train_dataset, val_dataset, train_sampler, val_sampler = create_dataloaders(config)
     selection = None
     if (getattr(config, 'multitimeframe_manifest', None) or {}).get('schema_version') == 3:
@@ -473,21 +474,21 @@ def train_model(model, tokenizer, device, config, save_dir, logger, *, progress_
             batch_x = batch_x.to(device, non_blocking=True)
             batch_x_stamp = batch_x_stamp.to(device, non_blocking=True)
             
-            with torch.no_grad():
-                token_seq_0, token_seq_1 = tokenizer.encode(batch_x, half=True)
+            token_seq_0, token_seq_1 = encode_frozen(tokenizer, batch_x)
             
             token_in = [token_seq_0[:, :-1], token_seq_1[:, :-1]]
             token_out = [token_seq_0[:, 1:], token_seq_1[:, 1:]]
             
-            logits = predictor_forward(model, token_in[0], token_in[1], batch_x_stamp[:, :-1, :],
-                                       token_out[0], policy=s1_conditioning)
             loss_exclude = loss_exclude.to(device, non_blocking=True)
             owned_targets = (~loss_exclude[:, 1:]).sum()
-            if owned_targets.item():
-                loss, _, _ = (model.module if use_ddp else model).head.compute_loss(
-                    logits[0], logits[1], token_out[0], token_out[1], padding_mask=loss_exclude[:, 1:])
-            else:
-                loss = (logits[0].sum() + logits[1].sum()) * 0.0
+            with predictor_autocast(device, precision):
+                logits = predictor_forward(model, token_in[0], token_in[1], batch_x_stamp[:, :-1, :],
+                                           token_out[0], policy=s1_conditioning)
+                if owned_targets.item():
+                    loss, _, _ = (model.module if use_ddp else model).head.compute_loss(
+                        logits[0], logits[1], token_out[0], token_out[1], padding_mask=loss_exclude[:, 1:])
+                else:
+                    loss = (logits[0].sum() + logits[1].sum()) * 0.0
             if use_ddp:
                 total_targets = owned_targets.detach().clone()
                 dist.all_reduce(total_targets, op=dist.ReduceOp.SUM)
@@ -549,7 +550,7 @@ def train_model(model, tokenizer, device, config, save_dir, logger, *, progress_
                 batch_x_stamp = batch_x_stamp.to(device, non_blocking=True)
                 loss_exclude = loss_exclude.to(device, non_blocking=True)
                 
-                token_seq_0, token_seq_1 = tokenizer.encode(batch_x, half=True)
+                token_seq_0, token_seq_1 = encode_frozen(tokenizer, batch_x)
                 token_in = [token_seq_0[:, :-1], token_seq_1[:, :-1]]
                 token_out = [token_seq_0[:, 1:], token_seq_1[:, 1:]]
                 
