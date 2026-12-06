@@ -53,6 +53,7 @@ class ReconstructionFixture(nn.Module):
 class PredictorFixture(nn.Module):
     def __init__(self):
         super().__init__()
+        self._hub_mixin_config = {}
         from model.module import DualHead
         self.logits = nn.Parameter(torch.arange(4, dtype=torch.float32))
         self.head = DualHead(2, 2, 4)
@@ -71,6 +72,10 @@ class PredictorFixture(nn.Module):
 
 
 class EncoderFixture(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self._hub_mixin_config = {}
+
     def encode(self, x, half):
         ids = x[:, :, 0].long()
         return ids, ids

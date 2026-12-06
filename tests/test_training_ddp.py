@@ -69,6 +69,8 @@ class FixtureHead:
 class FixturePredictor(nn.Module):
     def __init__(self):
         super().__init__()
+        # The fixture has a fixed, no-argument constructor configuration.
+        self._hub_mixin_config = {}
         self.embedding = nn.Embedding(8, 4)
         self.projection = nn.Linear(4, 8)
         self.head = FixtureHead()
@@ -92,6 +94,10 @@ class FixturePredictor(nn.Module):
 
 
 class FixtureEncoder(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self._hub_mixin_config = {}
+
     def encode(self, x, half):
         return x[:, :, 0].long() % 8, x[:, :, 1].long() % 8
 
@@ -109,6 +115,16 @@ def test_predictor_fixture_exercises_true_s1_validation_objective():
     assert torch.equal(forced[1], expected)
     with pytest.raises(AssertionError):
         model(first, second, None, use_teacher_forcing=True, s1_targets=first)
+
+
+def test_predictor_fixture_binds_explicit_constructor_configuration():
+    from finetune.utils.predictor_options import bind_frozen_tokenizer, bind_predictor_options
+    from kronos_ops.state_identity import constructor_config_digest
+    model, tokenizer = FixturePredictor(), FixtureEncoder().eval()
+    bind_predictor_options(model, {})
+    bind_frozen_tokenizer(model, tokenizer)
+    assert model._predictor_training_options['tokenizer_config_sha256'] == constructor_config_digest(tokenizer)
+    assert model._predictor_training_options['initial_predictor_config_sha256'] == constructor_config_digest(model)
 
 
 class FixtureTokenizer(nn.Module):
