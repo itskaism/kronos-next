@@ -15,10 +15,13 @@ repository.
 - Configurable LoRA target projections and transformer blocks, validated before mutation and recorded with the resolved target paths in adapter lineage.
 - Opt-in native CUDA BF16 predictor autocast, retaining FP32 tokenizer decisions, parameters, optimizer state and forecast validation; precision is recorded in exact-resume and export identities.
 - Explicit sampled or teacher-forced S1 predictor training policy for CSV and Qlib, recorded in recovery identities and inference export metadata.
+- Rust engine: the optional append-only KV cache of the Python engine (`use_cache`, `--use-cache`), checked against Python goldens including a case whose window slides past `max_context`.
+- CI builds, audits and tests the Rust engine on a CPU-only libtorch and runs its parity tests against Python goldens written on the same runner.
 
 ### Changed
 
 - All predictor validation token CE uses true S1 targets. Historical sampled-S1 validation scores are not comparable; existing predictor training checkpoints require a new run with the recorded objective policy.
+- Training on CSV bars builds each dataset item from arrays made once, about 17 times faster in the maintainers' measurement; items and dataset identities are bit-identical, so earlier runs still resume.
 
 ### Fixed
 
