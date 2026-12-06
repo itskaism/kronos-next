@@ -18,6 +18,7 @@ STAGED_PATHS = (
     Path("LICENSE"),
     Path("README.md"),
     Path("pyproject.toml"),
+    Path("kronos_next"),
     Path("kronos_ops"),
     Path("model"),
     Path("finetune/utils"),

@@ -63,8 +63,10 @@ uv sync --frozen
 `pip install .` in a virtual environment also works; `uv sync --frozen`
 additionally pins every transitive dependency to the versions CI tests. Optional
 extras: `uv sync --frozen --extra onnx` for the ONNX backend,
-`--extra webui` for the web UI, `--all-extras` for development. The import
-packages are `model`, `kronos_ops` and `finetune_csv`.
+`--extra webui` for the web UI, `--extra plotting` for Matplotlib examples,
+and `--all-extras` for development. Use `kronos_next` for the public model
+imports; the existing `model`, `kronos_ops` and `finetune_csv` packages remain
+available. See the [package contract](docs/package-contract.md).
 
 Fine-tuning needs an NVIDIA GPU with CUDA. Check that the environment sees it:
 

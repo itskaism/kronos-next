@@ -18,8 +18,6 @@ dependencies = [
   "filelock==4.3.0",
   "fsspec==2026.9.0",
   "idna==3.18",
-  "matplotlib==3.9.3",
-  "Pillow==13.0.0",
   "PyYAML==6.0.3",
   "tqdm==4.67.1",
   "urllib3==2.8.0",
@@ -27,6 +25,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+plotting = [
+  "matplotlib==3.9.3",
+  "Pillow==13.0.0",
+]
 dev = [
   "pytest==9.0.3",
   "pytest-socket==0.8.0",
@@ -55,7 +57,7 @@ kronos-dukascopy = "kronos_ops.dukascopy:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["model*", "kronos_ops*", "finetune.utils*", "finetune_csv*"]
+include = ["kronos_next*", "model*", "kronos_ops*", "finetune.utils*", "finetune_csv*"]
 namespaces = true
 exclude = ["kronos_ops.dukascopy_node.node_modules*"]
 

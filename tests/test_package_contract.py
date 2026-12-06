@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import configparser
+from email import message_from_bytes
 import hashlib
 import os
 import subprocess
@@ -11,6 +12,7 @@ from zipfile import ZipFile
 
 import pytest
 from packaging.specifiers import SpecifierSet
+from packaging.requirements import Requirement
 
 
 
@@ -21,7 +23,7 @@ EXPECTED_CONSOLE_SCRIPTS = {
     "kronos-research",
     "kronos-dukascopy",
 }
-RUNTIME_PACKAGES = {"kronos_ops", "model", "finetune", "finetune_csv"}
+RUNTIME_PACKAGES = {"kronos_next", "kronos_ops", "model", "finetune", "finetune_csv"}
 SOURCE_ONLY_PACKAGES = {"webui"}
 
 
@@ -73,6 +75,39 @@ def test_wheel_exposes_the_supported_console_scripts(tmp_path: Path):
     parser = configparser.ConfigParser()
     parser.read_string(entry_points_text)
     assert set(parser["console_scripts"]) == EXPECTED_CONSOLE_SCRIPTS
+
+
+def test_wheel_plotting_dependencies_are_optional(tmp_path: Path):
+    wheel = _build_wheel(tmp_path)
+    with ZipFile(wheel) as archive:
+        metadata_path = next(name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
+        metadata = message_from_bytes(archive.read(metadata_path))
+    requirements = [Requirement(value) for value in metadata.get_all("Requires-Dist", [])]
+    for name in ("matplotlib", "pillow"):
+        matching = [requirement for requirement in requirements if requirement.name.lower() == name]
+        assert len(matching) == 1
+        assert not matching[0].marker.evaluate({"extra": ""})
+        assert matching[0].marker.evaluate({"extra": "plotting"})
+
+
+def test_wheel_namespace_imports_outside_checkout(tmp_path: Path):
+    wheel = _build_wheel(tmp_path / "dist")
+    installed = tmp_path / "installed"
+    with ZipFile(wheel) as archive:
+        archive.extractall(installed)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    code = (
+        "import sys; from pathlib import Path; "
+        f"sys.path.insert(0, {str(installed)!r}); "
+        "import kronos_next, model; "
+        "assert kronos_next.Kronos is model.Kronos; "
+        "assert kronos_next.KronosPredictor is model.KronosPredictor; "
+        f"assert Path(kronos_next.__file__).is_relative_to({str(installed)!r}); "
+        f"assert Path(model.__file__).is_relative_to({str(installed)!r}); "
+        "assert 'matplotlib' not in sys.modules"
+    )
+    subprocess.run([sys.executable, "-I", "-c", code], cwd=outside, check=True, capture_output=True, text=True)
 
 
 def test_clean_staged_wheel_is_byte_reproducible(tmp_path: Path):
@@ -142,6 +177,7 @@ def test_clean_stage_excludes_untracked_package_files(tmp_path: Path, monkeypatc
         "LICENSE": "license\n",
         "README.md": "readme\n",
         "pyproject.toml": "[build-system]\n",
+        "kronos_next/__init__.py": "TRACKED = True\n",
         "kronos_ops/__init__.py": "TRACKED = True\n",
         "model/__init__.py": "TRACKED = True\n",
         "finetune/utils/__init__.py": "TRACKED = True\n",
@@ -227,6 +263,7 @@ def test_git_reads_ignore_replacement_objects(tmp_path: Path, monkeypatch) -> No
         "LICENSE": "license\n",
         "README.md": "readme\n",
         "pyproject.toml": "[build-system]\n",
+        "kronos_next/__init__.py": "TRACKED = True\n",
         "kronos_ops/__init__.py": '"""ORIGINAL_TREE"""\n',
         "model/__init__.py": "TRACKED = True\n",
         "finetune/utils/__init__.py": "TRACKED = True\n",
@@ -281,6 +318,7 @@ def test_clean_stage_rejects_committed_symlinks(
         "LICENSE": "license\n",
         "README.md": "readme\n",
         "pyproject.toml": "[build-system]\n",
+        "kronos_next/__init__.py": "TRACKED = True\n",
         "kronos_ops/__init__.py": "TRACKED = True\n",
         "model/__init__.py": "TRACKED = True\n",
         "finetune/utils/__init__.py": "TRACKED = True\n",

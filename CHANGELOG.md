@@ -20,11 +20,13 @@ repository.
 - CI builds, audits and tests the Rust engine on a CPU-only libtorch and runs its parity tests against Python goldens written on the same runner.
 - Opt-in residual calibration scoped by instrument, timeframe and horizon (`kronos_ops.scoped_calibration`), with explicit label/scale availability, one target per scoped origin, provenance checks, volatility-scaled residuals and empirical distribution scoring. Legacy calibration APIs remain unchanged.
 - Immutable revision pins and separate evidence manifests for every advertised released checkpoint pair. Additional CI verification downloads and hashes the mini/2k and base/base-tokenizer artifacts before issuing integrity receipts; source observations distinguish small-file bytes from publisher-declared weight hashes.
+- A stable `kronos_next` import facade aliases existing core classes without changing legacy imports or checkpoint identities. Wheel contents and isolated import smoke checks include the facade.
 
 ### Changed
 
 - Training on CSV bars builds each dataset item from arrays made once, about 17 times faster in the maintainers' measurement; items and dataset identities are bit-identical, so earlier runs still resume.
 - Rust engine: with `use_cache` the dependency layer's keys and values are cached as well, projected once for the history and then only for appended rows. In the maintainers' measurement the cached CPU forecast of the README benchmark request took about half the time over 60 bars, with no change on the GPU. Its S2 logits differ from Python's by up to 7e-6 (float rounding); the sampled tokens of every parity golden stay equal.
+- Matplotlib and Pillow are explicit `plotting` extras instead of mandatory core dependencies; `--all-extras` retains the same locked development packages.
 
 ### Fixed
 

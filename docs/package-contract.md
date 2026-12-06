@@ -5,10 +5,24 @@ The distribution is named `kronos-next`; its wheel file is
 the name `kronos` belongs to an unrelated project. Install it from a source
 checkout with `uv sync --frozen` (or `pip install .`).
 
+New integrations may use the stable public namespace:
+
+```python
+from kronos_next import Kronos, KronosTokenizer, KronosPredictor, ForecastResult
+```
+
+These names alias the existing classes; they do not create subclasses or rename
+checkpoint modules. Existing `from model import ...` code remains supported.
+The facade still uses the legacy internal `model` package, so this is not a full
+internal package relocation or a guarantee against another distribution that
+also installs a package called `model`.
+
 The `kronos-next` wheel supports the model core, the data and evaluation
 helpers, and the local-checkpoint CUDA research workflow. It keeps the upstream
 Kronos import package names and contains these import packages:
 
+- `kronos_next` - stable public aliases for the core model, tokenizer, predictor,
+  forecast result and model-class lookup.
 - `model` - checkpoint-compatible Kronos model, tokenizer, and predictor code.
 - `kronos_ops` - data contracts, checkpoint manifests, evaluation helpers, the
   Dukascopy connector, and the `kronos-research` study runner.
@@ -20,6 +34,21 @@ The wheel exposes the console scripts declared in `pyproject.toml`. Its
 supported interpreter range is Python 3.11 through 3.12 (`>=3.11,<3.13`). CI
 builds, exact-lock installs, imports, and invokes every console script with
 `--help` from outside the source checkout on each supported interpreter.
+
+Core installation no longer requires Matplotlib or Pillow. Plotting examples
+and source-only Qlib visualizations use the explicit `plotting` extra:
+
+```bash
+uv sync --frozen --extra plotting
+# Or, from a source checkout with pip:
+pip install '.[plotting]'
+```
+
+`uv sync --frozen --all-extras` preserves the full development environment,
+including plotting, ONNX and the web UI. `requirements.txt` lists core pins only.
+The exact package versions and artifacts in `uv.lock` are retained; only the
+project's dependency edges move to the optional extra. This reduces optional
+plotting dependencies, not the substantial PyTorch runtime requirement.
 
 `kronos-dukascopy` adds a separate, opt-in acquisition boundary. The wheel
 bundles its bridge, locked npm manifest, and private Linux process supervisor,

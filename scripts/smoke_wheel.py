@@ -156,8 +156,13 @@ def smoke_wheel(wheel: Path, *, runtime_lock: Path) -> dict[str, object]:
                 str(python),
                 "-c",
                 (
-                    "import json, kronos_ops, model, finetune_csv.preprocessing, finetune.utils.adapters; "
+                    "import json, kronos_next, kronos_ops, model, finetune_csv.preprocessing, finetune.utils.adapters; "
+                    "assert kronos_next.Kronos is model.Kronos; "
+                    "assert kronos_next.KronosPredictor is model.KronosPredictor; "
+                    "assert kronos_next.KronosTokenizer is model.KronosTokenizer; "
+                    "assert kronos_next.ForecastResult is model.ForecastResult; "
                     "print(json.dumps({"
+                    "'kronos_next': kronos_next.__file__, "
                     "'kronos_ops': kronos_ops.__file__, 'model': model.__file__, "
                     "'finetune_csv': finetune_csv.preprocessing.__file__, "
                     "'finetune_utils': finetune.utils.adapters.__file__"

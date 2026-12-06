@@ -456,10 +456,8 @@ dependencies = [
     { name = "fsspec" },
     { name = "huggingface-hub" },
     { name = "idna" },
-    { name = "matplotlib" },
     { name = "numpy" },
     { name = "pandas" },
-    { name = "pillow" },
     { name = "pyyaml" },
     { name = "safetensors" },
     { name = "torch" },
@@ -479,6 +477,10 @@ onnx = [
     { name = "onnx" },
     { name = "onnxruntime" },
 ]
+plotting = [
+    { name = "matplotlib" },
+    { name = "pillow" },
+]
 webui = [
     { name = "flask" },
     { name = "flask-cors" },
@@ -495,12 +497,12 @@ requires-dist = [
     { name = "fsspec", specifier = "==2026.9.0" },
     { name = "huggingface-hub", specifier = "==0.33.1" },
     { name = "idna", specifier = "==3.18" },
-    { name = "matplotlib", specifier = "==3.9.3" },
+    { name = "matplotlib", marker = "extra == 'plotting'", specifier = "==3.9.3" },
     { name = "numpy", specifier = "==1.26.4" },
     { name = "onnx", marker = "extra == 'onnx'", specifier = "==1.22.0" },
     { name = "onnxruntime", marker = "extra == 'onnx'", specifier = "==1.23.2" },
     { name = "pandas", specifier = "==2.2.2" },
-    { name = "pillow", specifier = "==13.0.0" },
+    { name = "pillow", marker = "extra == 'plotting'", specifier = "==13.0.0" },
     { name = "plotly", marker = "extra == 'webui'", specifier = "==5.17.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = "==9.0.3" },
     { name = "pytest-socket", marker = "extra == 'dev'", specifier = "==0.8.0" },
@@ -513,7 +515,7 @@ requires-dist = [
     { name = "urllib3", specifier = "==2.8.0" },
     { name = "wheel", marker = "extra == 'dev'", specifier = "==0.47.0" },
 ]
-provides-extras = ["dev", "onnx", "webui"]
+provides-extras = ["plotting", "dev", "onnx", "webui"]
 
 [[package]]
 name = "markupsafe"
