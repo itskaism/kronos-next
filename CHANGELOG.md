@@ -10,6 +10,10 @@ repository.
 
 ## [Unreleased]
 
+### Fixed
+
+- Chunked forecasting sizes requests from the history actually consumed by the predictor, capped at `max_context`. Older rows no longer reduce chunk capacity or cause false workspace/token-slot rejections. Corrected chunk partitions can change sampled paths for the same seed on long inputs.
+
 ## [0.1.0] - 2026-12-06
 
 ### Added
