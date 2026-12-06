@@ -13,6 +13,7 @@ repository.
 ### Added
 
 - CSV fine-tuning on instruments other than XAUUSD (forex, crypto, futures, equities, ETFs) through an opt-in version-2 data contract backed by `InstrumentSpec`; quote, unit, calendar, roll/adjustment and missing-channel semantics must be declared. The XAUUSD contract is unchanged.
+- Opt-in `s1_conditioning: teacher_forced` for predictor training in the CSV and Qlib trainers: S2 is conditioned on the true S1 token instead of a sampled one. The default `sampled` objective, validation and resume of earlier runs are unchanged; the policy is written to `training_options.json` beside exported weights.
 - Rust engine: the optional append-only KV cache of the Python engine (`use_cache`, `--use-cache`), checked against Python goldens including a case whose window slides past `max_context`.
 - CI builds, audits and tests the Rust engine on a CPU-only libtorch and runs its parity tests against Python goldens written on the same runner.
 - Opt-in residual calibration scoped by instrument, timeframe and horizon (`kronos_ops.scoped_calibration`), with explicit label/scale availability, one target per scoped origin, provenance checks, volatility-scaled residuals and empirical distribution scoring. Legacy calibration APIs remain unchanged.

@@ -59,6 +59,7 @@ class Config:
         # Learning rates for different model components.
         self.tokenizer_learning_rate = 2e-4
         self.predictor_learning_rate = 4e-5
+        self.s1_conditioning = 'sampled'  # Or teacher_forced: S2 conditions on the true S1 token.
 
         # Gradient accumulation to simulate a larger batch size.
         self.accumulation_steps = 1

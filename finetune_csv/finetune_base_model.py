@@ -31,6 +31,7 @@ try:
 except ImportError:  # Support package-style imports in tests/tools.
     from .preprocessing import normalize_window_with_past_stats, load_csv_frame
 from finetune_csv.multitimeframe import EPOCH_SEED_STRIDE
+from finetune.utils.predictor_options import bind_predictor_options, predictor_forward
 
 
 class CustomKlineDataset(Dataset):
@@ -400,6 +401,7 @@ def build_scheduler(optimizer, config, steps_per_epoch):
 
 def train_model(model, tokenizer, device, config, save_dir, logger, *, progress_callback=None, stop_requested=None):
     logger.info("Starting training...")
+    s1_conditioning = bind_predictor_options(model, config)
     use_ddp = dist.is_available() and dist.is_initialized()
     rank = dist.get_rank() if use_ddp else 0
     world_size = dist.get_world_size() if use_ddp else 1
@@ -479,7 +481,8 @@ def train_model(model, tokenizer, device, config, save_dir, logger, *, progress_
             token_in = [token_seq_0[:, :-1], token_seq_1[:, :-1]]
             token_out = [token_seq_0[:, 1:], token_seq_1[:, 1:]]
             
-            logits = model(token_in[0], token_in[1], batch_x_stamp[:, :-1, :])
+            logits = predictor_forward(model, token_in[0], token_in[1], batch_x_stamp[:, :-1, :],
+                                       token_out[0], policy=s1_conditioning)
             loss_exclude = loss_exclude.to(device, non_blocking=True)
             owned_targets = (~loss_exclude[:, 1:]).sum()
             if owned_targets.item():

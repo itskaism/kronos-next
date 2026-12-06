@@ -75,6 +75,9 @@ _OPERATIONAL = {'resume_from', 'checkpoint_interval', 'stop_after_step', 'save_p
                 'predictor_save_folder_name', 'tokenizer_save_folder_name', 'log_interval', 'loader',
                 'train_tokenizer', 'train_basemodel', 'skip_existing',
                 'use_comet', 'comet_config', 'comet_tag', 'comet_name', 'experiment_description', 'experiment_name', 'exp_name'}
+# Options added after exact resume shipped are bound only when they differ from the
+# value that reproduces earlier training, so runs started without them still resume.
+_LEGACY_DEFAULTS = {'s1_conditioning': 'sampled'}
 
 
 def read_checkpoint_manifest(directory):
@@ -114,7 +117,8 @@ class ExactResume:
             if current != dataset.source_digest:
                 raise ValueError('Dataset content changed after construction')
             data.append({'source_sha256': current, 'cohort': dataset.cohort_identity, 'samples': len(dataset)})
-        semantic = {k: v for k, v in cfg.items() if k not in _OPERATIONAL}
+        semantic = {k: v for k, v in cfg.items()
+                    if k not in _OPERATIONAL and (k not in _LEGACY_DEFAULTS or v != _LEGACY_DEFAULTS[k])}
         self.identity = {'schema': 2, 'config': semantic, 'datasets': data, 'world_size': world_size,
                          'best_artifact_required': self.best_dir is not None,
                          'training_stage': training_stage,
