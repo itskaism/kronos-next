@@ -17,6 +17,9 @@ evaluation, train-only calibration, and immutable evaluation-cohort recovery:
   finite-empirical CRPS, interval score, coverage, and sharpness.
 - `fit_train_calibration` accepts only declared training origins/labels;
   `calibrated_intervals` requires later held-out origins.
+- `kronos_ops.scoped_calibration` fits a separate residual distribution per
+  instrument, timeframe and horizon, optionally scaled by a past-only
+  volatility estimate. See [Scoped residual calibration](scoped-calibration.md).
 - `build_evaluation_cohort`, `evaluate_cohort_origin`,
   `save_evaluation_checkpoint`, and `recover_evaluation_checkpoint` bind
   identities and completed origins. Recovery rejects changed, missing,

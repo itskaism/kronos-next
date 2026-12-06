@@ -29,6 +29,8 @@ forecast.
 
 - [Data and evaluation integrity](data-integrity.md): point-in-time checks,
   purged splits, paired evaluation and train-only calibration in `kronos_ops`.
+- [Scoped residual calibration](scoped-calibration.md): empirical intervals
+  per instrument, timeframe and horizon, with optional volatility scaling.
 - [Dukascopy acquisition and import](data-dukascopy.md): the optional
   `kronos-dukascopy` connector.
 - [QDM historical-data dashboard](data-qdm.md): the web UI workspace for an

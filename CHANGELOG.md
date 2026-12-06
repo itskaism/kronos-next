@@ -14,6 +14,7 @@ repository.
 
 - Rust engine: the optional append-only KV cache of the Python engine (`use_cache`, `--use-cache`), checked against Python goldens including a case whose window slides past `max_context`.
 - CI builds, audits and tests the Rust engine on a CPU-only libtorch and runs its parity tests against Python goldens written on the same runner.
+- Opt-in residual calibration scoped by instrument, timeframe and horizon (`kronos_ops.scoped_calibration`), with explicit label/scale availability, one target per scoped origin, provenance checks, volatility-scaled residuals and empirical distribution scoring. Legacy calibration APIs remain unchanged.
 
 ### Changed
 
