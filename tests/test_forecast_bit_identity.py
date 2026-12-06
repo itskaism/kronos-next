@@ -1,12 +1,13 @@
 """Inference speed work must not change any sampled path.
 
 Digests of the sampled tokens and the raw paths for a fixed grid of requests on small random
-models were recorded from the code before the inference loop was optimised. Token digests on
-CPU are checked everywhere; float path digests, and everything on CUDA, are checked only in the
-environment they were recorded in, because other CPU instruction sets, GPUs or PyTorch builds may
-round differently. CPU matrix products can also round differently with another thread count, so
-the requests run on one intra-op thread. Run ``python -m tests.test_forecast_bit_identity`` to print
-the digests for the current environment.
+models were recorded from the code before the inference loop was optimised. They are checked
+only in the environment they were recorded in: the same PyTorch build and the same processor
+model or GPU. Other processors round float kernels differently, which changes the paths and can
+change a sampled token, so elsewhere the test is skipped and names the environment. CPU matrix
+products can also round differently with another thread count, so the requests run on one
+intra-op thread. Run ``python -m tests.test_forecast_bit_identity`` to print the digests for the
+current environment.
 """
 from contextlib import contextmanager
 import hashlib
@@ -26,10 +27,23 @@ SAMPLING = {"plain": (1.0, 0, 1.0), "nucleus": (1.0, 0, 0.9), "topk-nucleus-t0.8
 GRID = list(itertools.product((False, True), (1, 10), (1, 3), (7, 2026), SAMPLING))
 
 
+def cpu_model():
+    """The processor's model name; its float kernels decide how results round."""
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8") as stream:
+            for line in stream:
+                if line.startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or "unknown processor"
+
+
 def fingerprint(device):
     if device == "cuda":
         return f"torch-{torch.__version__}|cuda-{torch.version.cuda}|{torch.cuda.get_device_name(0)}"
-    return f"torch-{torch.__version__}|{platform.machine()}|{torch.backends.cpu.get_cpu_capability()}"
+    capability = torch.backends.cpu.get_cpu_capability()
+    return f"torch-{torch.__version__}|{platform.machine()}|{capability}|{cpu_model()}"
 
 
 def case_id(use_cache, samples, batch, seed, sampling):
@@ -95,7 +109,7 @@ def digests(predictor, use_cache, samples, batch, seed, sampling):
 
 # {fingerprint: {case: (token digest, raw path digest)}}
 EXPECTED = {
-    'torch-2.13.0+cu130|x86_64|AVX2': {
+    'torch-2.13.0+cu130|x86_64|AVX2|13th Gen Intel(R) Core(TM) i9-13900K': {
         'cache-off|n1|b1|seed7|plain': ('f9c355e09c2f5ee7', 'adce90599fa32cbb'),
         'cache-off|n1|b1|seed7|nucleus': ('f9c355e09c2f5ee7', 'adce90599fa32cbb'),
         'cache-off|n1|b1|seed7|topk-nucleus-t0.8': ('d99148d6045eb5f7', 'da5c677457e7e6e7'),
@@ -205,16 +219,10 @@ def devices():
 @pytest.mark.parametrize("device", devices())
 def test_sampled_paths_match_recorded_digests(device):
     recorded = EXPECTED.get(fingerprint(device))
-    if device == "cuda" and recorded is None:
-        pytest.skip(f"no CUDA digests recorded for {fingerprint(device)}")
-    reference = recorded or EXPECTED[next(key for key in EXPECTED if "|cuda-" not in key)]
+    if recorded is None:
+        pytest.skip(f"no digests recorded for {fingerprint(device)}")
     predictor = small_pair(device)
-    mismatches = []
-    for case in GRID:
-        expected_tokens, expected_paths = reference[case_id(*case)]
-        actual_tokens, actual_paths = digests(predictor, *case)
-        if actual_tokens != expected_tokens or (recorded is not None and actual_paths != expected_paths):
-            mismatches.append(case_id(*case))
+    mismatches = [case_id(*case) for case in GRID if digests(predictor, *case) != recorded[case_id(*case)]]
     assert not mismatches, f"{len(mismatches)}/{len(GRID)} cases changed on {fingerprint(device)}: {mismatches}"
 
 
