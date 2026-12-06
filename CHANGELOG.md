@@ -10,6 +10,10 @@ repository.
 
 ## [Unreleased]
 
+- Reject invalid Gregorian dates, lossy subsecond timestamps and unsupported timezone offsets in
+  the Rust CSV interface. Require one naive/UTC clock per file, preserve UTC in forecast CSVs,
+  and check timestamp-extension overflow instead of silently dropping timestamp information.
+
 ## [0.1.0] - 2026-12-06
 
 ### Added

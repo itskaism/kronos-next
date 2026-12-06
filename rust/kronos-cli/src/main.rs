@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use kronos_engine::calendar::{civil_from_days, parse_wall_clock};
+use kronos_engine::calendar::{civil_from_days, parse_timestamp, ClockKind};
 use kronos_engine::forecast::COLUMNS;
 use kronos_engine::{Engine, ForecastRequest, SamplingParams, Series, SplitMix64};
 use tch::Device;
@@ -17,6 +17,7 @@ usage:
 
 The CSV needs a header with a timestamp column (timestamps, timestamp, date or time) and open, high,
 low, close; volume and amount are optional and imputed as in KronosPredictor when missing.
+Timestamps must be consistently timezone-naive or UTC (Z/+00:00), at whole-second precision.
 
 options:
   --history-rows N   use the first N rows as history (default: all rows); later rows of the file
@@ -80,10 +81,15 @@ impl Options {
 struct Table {
     wall_seconds: Vec<i64>,
     series: Series,
+    clock_kind: ClockKind,
 }
 
 fn read_csv(path: &str) -> Result<Table, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    parse_csv(&text, path)
+}
+
+fn parse_csv(text: &str, path: &str) -> Result<Table, String> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let header: Vec<&str> = lines
         .next()
@@ -103,6 +109,7 @@ fn read_csv(path: &str) -> Result<Table, String> {
     let (volume_col, amount_col) = (find("volume"), find("amount"));
 
     let mut wall = Vec::new();
+    let mut clock_kind = None;
     let mut ohlc = Vec::new();
     let (mut volume, mut amount) = (Vec::new(), Vec::new());
     for (row, line) in lines.enumerate() {
@@ -115,9 +122,18 @@ fn read_csv(path: &str) -> Result<Table, String> {
             ))
         };
         let stamp = cells.get(time_col).copied().unwrap_or("");
-        wall.push(
-            parse_wall_clock(stamp).ok_or(format!("row {}: bad timestamp {stamp:?}", row + 1))?,
-        );
+        let parsed = parse_timestamp(stamp).ok_or(format!(
+            "row {}: bad timestamp {stamp:?}; expected a valid naive or UTC timestamp at whole-second precision",
+            row + 1
+        ))?;
+        if clock_kind.is_some_and(|kind| kind != parsed.clock_kind) {
+            return Err(format!(
+                "row {}: cannot mix naive and UTC timestamps",
+                row + 1
+            ));
+        }
+        clock_kind = Some(parsed.clock_kind);
+        wall.push(parsed.wall_seconds);
         ohlc.push([
             cell(ohlc_cols[0])?,
             cell(ohlc_cols[1])?,
@@ -140,17 +156,19 @@ fn read_csv(path: &str) -> Result<Table, String> {
     Ok(Table {
         wall_seconds: wall,
         series,
+        clock_kind: clock_kind.unwrap_or(ClockKind::Naive),
     })
 }
 
-fn format_wall(seconds: i64) -> String {
+fn format_wall(seconds: i64, kind: ClockKind) -> String {
     let (y, m, d) = civil_from_days(seconds.div_euclid(86_400));
     let s = seconds.rem_euclid(86_400);
     format!(
-        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}{}",
         s / 3600,
         s / 60 % 60,
-        s % 60
+        s % 60,
+        if kind == ClockKind::Utc { "Z" } else { "" }
     )
 }
 
@@ -182,6 +200,7 @@ struct Setup {
     series: Series,
     request: ForecastRequest,
     seed: u64,
+    clock_kind: ClockKind,
 }
 
 fn setup(o: &Options) -> Result<Setup, String> {
@@ -226,7 +245,10 @@ fn setup(o: &Options) -> Result<Setup, String> {
             .last()
             .copied()
             .unwrap_or(table.wall_seconds[history_rows - 1]);
-        future.push(last + step);
+        future.push(
+            last.checked_add(step)
+                .ok_or("forecast timestamp overflow")?,
+        );
     }
     let mut series = table.series;
     series.wall_seconds.truncate(history_rows);
@@ -250,6 +272,7 @@ fn setup(o: &Options) -> Result<Setup, String> {
         series,
         request,
         seed,
+        clock_kind: table.clock_kind,
     })
 }
 
@@ -266,7 +289,11 @@ fn forecast(o: &Options) -> Result<(), String> {
         .zip(&s.request.future_wall_seconds)
     {
         let cells: Vec<String> = row.iter().map(f32::to_string).collect();
-        csv.push_str(&format!("{},{}\n", format_wall(t), cells.join(",")));
+        csv.push_str(&format!(
+            "{},{}\n",
+            format_wall(t, s.clock_kind),
+            cells.join(",")
+        ));
     }
     match o.values.get("out") {
         Some(path) => std::fs::write(path, &csv).map_err(|e| format!("{path}: {e}"))?,
@@ -280,7 +307,11 @@ fn forecast(o: &Options) -> Result<(), String> {
                 .zip(&s.request.future_wall_seconds)
             {
                 let cells: Vec<String> = row.iter().map(f32::to_string).collect();
-                paths.push_str(&format!("{p},{},{}\n", format_wall(t), cells.join(",")));
+                paths.push_str(&format!(
+                    "{p},{},{}\n",
+                    format_wall(t, s.clock_kind),
+                    cells.join(",")
+                ));
             }
         }
         std::fs::write(path, paths).map_err(|e| format!("{path}: {e}"))?;
@@ -351,5 +382,53 @@ fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         other => Err(format!("unknown command {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csv_requires_one_clock_kind_and_preserves_utc_output() {
+        let header = "timestamp,open,high,low,close\n";
+        for (first, second, expected) in [
+            (
+                "2024-01-01T00:00:00Z",
+                "2024-01-01T00:01:00+00:00",
+                ClockKind::Utc,
+            ),
+            (
+                "2024-01-01 00:00:00",
+                "2024-01-01 00:01:00",
+                ClockKind::Naive,
+            ),
+        ] {
+            let csv = format!("{header}{first},1,2,0,1\n{second},1,2,0,1\n");
+            let table = parse_csv(&csv, "fixture").unwrap();
+            assert_eq!(table.clock_kind, expected);
+            let emitted = format_wall(table.wall_seconds[0], table.clock_kind);
+            assert_eq!(parse_timestamp(&emitted).unwrap().clock_kind, expected);
+        }
+        let csv = format!("{header}2024-01-01T00:00:00Z,1,2,0,1\n2024-01-01T00:01:00,1,2,0,1\n");
+        assert!(parse_csv(&csv, "fixture")
+            .err()
+            .unwrap()
+            .contains("cannot mix"));
+    }
+
+    #[test]
+    fn csv_rejects_invalid_or_lossy_timestamps() {
+        for text in [
+            "2024-02-30",
+            "2024-01-01T00:00:00+07:00",
+            "2024-01-01T00:00:00.1",
+        ] {
+            let csv = format!("timestamp,open,high,low,close\n{text},1,2,0,1\n");
+            assert!(parse_csv(&csv, "fixture")
+                .err()
+                .unwrap()
+                .contains("bad timestamp"));
+        }
     }
 }
