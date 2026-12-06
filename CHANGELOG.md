@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Trained predictor exports bind exact frozen tokenizer and exported model state hashes, including merged LoRA weights, in versioned pairing metadata.
+
 - Configurable LoRA target projections and transformer blocks, validated before mutation and recorded with the resolved target paths in adapter lineage.
 - Opt-in native CUDA BF16 predictor autocast, retaining FP32 tokenizer decisions, parameters, optimizer state and forecast validation; precision is recorded in exact-resume and export identities.
 - Explicit sampled or teacher-forced S1 predictor training policy for CSV and Qlib, recorded in recovery identities and inference export metadata.

@@ -6,6 +6,7 @@ import torch
 
 from finetune.utils.adapters import LowRankLinear, export_inference, inject_adapters, resolve_adapter_filters
 from finetune.utils.exact_resume import state_digest
+from finetune.utils.predictor_options import bind_predictor_options, bind_frozen_tokenizer
 from model import Kronos
 
 
@@ -27,6 +28,11 @@ def test_default_selection_retains_attention_ffn_and_dependency_targets():
 def test_explicit_modules_and_layers_select_only_declared_weights_and_merge(tmp_path):
     model = predictor().eval()
     original = state_digest(model)
+    from tests.test_core_numerics import tiny_pair
+    _, tokenizer = tiny_pair(dropout=0.)
+    tokenizer.eval().requires_grad_(False)
+    bind_predictor_options(model, {})
+    bind_frozen_tokenizer(model, tokenizer)
     inject_adapters(model, {'adapter_rank': 2, 'adapter_alpha': 4.,
                             'adapter_targets': ['v_proj', 'q_proj'], 'adapter_layers': [2]})
     lineage = model._adapter_lineage
@@ -53,6 +59,10 @@ def test_explicit_modules_and_layers_select_only_declared_weights_and_merge(tmp_
     stored = json.loads((tmp_path / 'adapter_lineage.json').read_text())
     assert stored['targets'] == lineage['targets']
     assert stored['merged_state_sha256'] == state_digest(merged)
+    options = json.loads((tmp_path / 'training_options.json').read_text())
+    assert options['checkpoint_pairing']['model_state_sha256'] == state_digest(merged)
+    assert options['checkpoint_pairing']['tokenizer_state_sha256'] == state_digest(tokenizer)
+    assert options['initial_predictor_state_sha256'] == original
 
 
 @pytest.mark.parametrize('filters', [

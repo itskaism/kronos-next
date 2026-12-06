@@ -32,6 +32,7 @@ except ImportError:  # Support package-style imports in tests/tools.
     from .preprocessing import normalize_window_with_past_stats, load_csv_frame
 from finetune_csv.multitimeframe import EPOCH_SEED_STRIDE
 from finetune.utils.predictor_options import bind_predictor_options, predictor_forward, predictor_autocast, encode_frozen
+from finetune.utils.predictor_options import bind_frozen_tokenizer
 
 
 class CustomKlineDataset(Dataset):
@@ -405,6 +406,7 @@ def train_model(model, tokenizer, device, config, save_dir, logger, *, progress_
     world_size = dist.get_world_size() if use_ddp else 1
     
     tokenizer.float().eval().requires_grad_(False)
+    bind_frozen_tokenizer(model, tokenizer)
     precision = config.predictor_precision
     train_loader, val_loader, train_dataset, val_dataset, train_sampler, val_sampler = create_dataloaders(config)
     selection = None

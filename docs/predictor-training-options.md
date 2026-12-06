@@ -89,3 +89,14 @@ Use a small declared grid (for example rank 4/8 and attention-only versus
 attention-plus-FFN) after fixing the data/selection protocol. More trainable
 parameters are not evidence of a better forecast. Merge tests check inference
 algebra; real-data comparisons are still required to choose a target set.
+
+## Exact exported tokenizer pairing
+
+Predictor training binds the full frozen tokenizer state and initial predictor
+state, not only compatible token dimensions. Exports add a versioned
+`checkpoint_pairing` object to `training_options.json`, with the SHA-256 of the
+actual exported predictor (merged weights for LoRA) and the frozen tokenizer.
+The `named_tensors_sha256_v1` recipe is the existing exact-resume state digest:
+sorted state names, dtype/shape identity and contiguous tensor bytes. LoRA
+exports retain base lineage and resolved adapter targets as well. Ordinary
+upstream checkpoints without a training sidecar remain valid inputs.

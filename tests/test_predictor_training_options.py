@@ -9,7 +9,7 @@ import torch
 
 from finetune.utils.adapters import export_inference
 from finetune.utils.exact_resume import ExactResume, file_digest
-from finetune.utils.predictor_options import bind_predictor_options, predictor_forward, resolve_s1_conditioning
+from finetune.utils.predictor_options import bind_predictor_options, bind_frozen_tokenizer, predictor_forward, resolve_s1_conditioning
 from finetune.utils.predictor_options import encode_frozen, predictor_autocast, resolve_predictor_precision, validate_predictor_precision
 from tests.test_core_numerics import tiny_pair
 
@@ -67,6 +67,8 @@ def make_recovery(tmp_path, policy, resume=None):
     model, tokenizer = tiny_pair(dropout=0.)
     config = SimpleNamespace(s1_conditioning=policy, resume_from=str(resume) if resume else None)
     bind_predictor_options(model, config)
+    tokenizer.eval().requires_grad_(False)
+    bind_frozen_tokenizer(model, tokenizer)
     source = tmp_path / 'source.bin'
     source.write_bytes(b'fixed-window-fixture')
     class Dataset:
@@ -92,10 +94,12 @@ def test_objective_is_bound_to_resume_and_export(tmp_path):
         make_recovery(tmp_path, 'teacher_forced', recovery.root)
     export_inference(model, tmp_path / 'export')
     options = json.loads((tmp_path / 'export' / 'training_options.json').read_text())
-    assert options == model._predictor_training_options
+    assert all(options[key] == value for key, value in model._predictor_training_options.items())
     assert options['validation_s1_conditioning'] == 'teacher_forced'
     assert options['predictor_precision'] == 'fp32'
     assert options['tokenizer_precision'] == options['validation_precision'] == 'fp32'
+    assert options['checkpoint_pairing']['tokenizer_state_sha256'] == options['tokenizer_state_sha256']
+    assert options['checkpoint_pairing']['digest_algorithm'] == 'named_tensors_sha256_v1'
 
 
 @pytest.mark.parametrize('value', ['fp16', 'auto', None, True, 16])

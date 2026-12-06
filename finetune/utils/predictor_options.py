@@ -74,6 +74,18 @@ def bind_predictor_options(model, config):
     return policy
 
 
+def bind_frozen_tokenizer(model, tokenizer):
+    """Bind exact token semantics, beyond the compatible codebook dimensions."""
+    from .exact_resume import state_digest
+    module = model.module if hasattr(model, 'module') else model
+    if any(parameter.requires_grad for parameter in tokenizer.parameters()) or tokenizer.training:
+        raise ValueError('Predictor training must bind a frozen eval-mode tokenizer')
+    options = module._predictor_training_options
+    options['tokenizer_state_sha256'] = state_digest(tokenizer)
+    options['initial_predictor_state_sha256'] = getattr(module, '_adapter_lineage', {}).get(
+        'base_state_sha256') or state_digest(module)
+
+
 def predictor_forward(model, first, second, stamps, s1_targets, *, policy):
     """S2 conditions on the same step's true or sampled S1, never another row."""
     if policy == "sampled":

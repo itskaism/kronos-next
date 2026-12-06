@@ -99,7 +99,7 @@ def export_inference(model, path):
     if not hasattr(model, '_adapter_lineage'):
         model.save_pretrained(path)
         if hasattr(model, '_predictor_training_options'):
-            ExactResume._json(Path(path) / 'training_options.json', model._predictor_training_options)
+            _export_training_options(model, model, path)
         return
     merged = copy.deepcopy(model).cpu()
     adapters = {}
@@ -121,4 +121,17 @@ def export_inference(model, path):
                    training_state_sha256=state_digest(model), merged_state_sha256=state_digest(merged))
     ExactResume._json(Path(path) / 'adapter_lineage.json', lineage)
     if hasattr(model, '_predictor_training_options'):
-        ExactResume._json(Path(path) / 'training_options.json', model._predictor_training_options)
+        _export_training_options(model, merged, path)
+
+
+def _export_training_options(training_model, exported_model, path):
+    options = dict(training_model._predictor_training_options)
+    if options.get('tokenizer_state_sha256'):
+        options['checkpoint_pairing'] = {
+            'schema_version': 1, 'digest_algorithm': 'named_tensors_sha256_v1',
+            'model_state_sha256': state_digest(exported_model),
+            'tokenizer_state_sha256': options['tokenizer_state_sha256'],
+        }
+    if hasattr(training_model, '_adapter_lineage'):
+        options['adapter_lineage'] = dict(training_model._adapter_lineage)
+    ExactResume._json(Path(path) / 'training_options.json', options)

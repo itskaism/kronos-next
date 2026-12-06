@@ -28,6 +28,7 @@ from finetune.utils.training_utils import (
 from finetune.utils.exact_resume import ExactResume, qlib_cli_config
 from finetune.utils.adapters import inject_adapters, export_inference
 from finetune.utils.predictor_options import bind_predictor_options, predictor_forward, predictor_autocast, encode_frozen
+from finetune.utils.predictor_options import bind_frozen_tokenizer
 
 
 def create_dataloaders(config: dict, rank: int, world_size: int):
@@ -73,6 +74,7 @@ def train_model(model, tokenizer, device, config, save_dir, logger, rank, world_
     start_time = time.time()
     s1_conditioning = bind_predictor_options(model, config)
     tokenizer.float().eval().requires_grad_(False)
+    bind_frozen_tokenizer(model, tokenizer)
     precision = config['predictor_precision']
     if rank == 0:
         effective_bs = config['batch_size'] * world_size
