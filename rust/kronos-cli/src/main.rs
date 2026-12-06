@@ -29,7 +29,11 @@ options:
   --seed S           seed of the SplitMix64 uniform stream (default: random)
   --max-context N    (default 512)
   --step-seconds S   spacing of forecast timestamps beyond the file (default: last spacing)
-  --device D         auto, cpu or cuda (default auto)";
+  --device D         auto, cpu or cuda (default auto)
+  --use-cache        append-only KV cache until the window slides (default off, as in Python)";
+
+/// Options without a value.
+const SWITCHES: [&str; 1] = ["use-cache"];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -54,6 +58,10 @@ impl Options {
             let Some(name) = flag.strip_prefix("--") else {
                 return Err(format!("unexpected argument {flag}"));
             };
+            if SWITCHES.contains(&name) {
+                values.insert(name.to_string(), "true".to_string());
+                continue;
+            }
             let value = it.next().ok_or(format!("{flag} needs a value"))?;
             values.insert(name.to_string(), value.clone());
         }
@@ -240,6 +248,7 @@ fn setup(o: &Options) -> Result<Setup, String> {
             top_p: o.get("top-p", 0.9)?,
         },
         future_wall_seconds: future,
+        use_cache: o.get("use-cache", false)?,
     };
     let seed = match o.values.get("seed") {
         Some(_) => o.get("seed", 0u64)?,
@@ -321,7 +330,7 @@ fn bench(o: &Options) -> Result<(), String> {
     println!(
         "{{\"engine\":\"kronos-engine (Rust, tch)\",\"device\":\"{device:?}\",\"torch_threads\":{},\
          \"history\":{},\"pred_len\":{},\"samples\":{},\"T\":{},\"top_k\":{},\"top_p\":{},\
-         \"max_context\":{},\"warmup\":{warmup},\"reps\":{reps},\"times_s\":{:?},\"median_s\":{median:.4},\
+         \"max_context\":{},\"use_cache\":{},\"warmup\":{warmup},\"reps\":{reps},\"times_s\":{:?},\"median_s\":{median:.4},\
          \"min_s\":{:.4},\"max_s\":{:.4},\"loadavg_before\":\"{load_before}\",\"loadavg_after\":\"{load_after}\"}}",
         tch::get_num_threads(),
         s.series.values.len(),
@@ -331,6 +340,7 @@ fn bench(o: &Options) -> Result<(), String> {
         r.sampling.top_k,
         r.sampling.top_p,
         s.engine.max_context,
+        r.use_cache,
         times.iter().map(|t| (t * 1e4).round() / 1e4).collect::<Vec<_>>(),
         sorted.first().copied().unwrap_or(f64::NAN),
         sorted.last().copied().unwrap_or(f64::NAN),

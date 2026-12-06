@@ -1,0 +1,182 @@
+name: rust
+
+# The parity job compares the engine with the Python reference, so changes to the Python model, the
+# pinned checkpoints or the locked environment run this workflow as well.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "rust/**"
+      - "model/**"
+      - "evidence/checkpoint-manifest.json"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/rust.yml"
+  pull_request:
+    paths:
+      - "rust/**"
+      - "model/**"
+      - "evidence/checkpoint-manifest.json"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/rust.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  # tch 0.24.0 binds libtorch 2.11.0 exactly. CI runners have no GPU, so the CPU-only wheel supplies
+  # libtorch; only its torch/lib and torch/include folders are used.
+  TORCH_VERSION: 2.11.0
+  TORCH_WHEEL_URL: https://download.pytorch.org/whl/cpu/torch-2.11.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl
+  TORCH_WHEEL_SHA256: f82e2ae20c1545bb03997d1cc3143d94e14b800038669ee1aca45808a9acc338
+  UV_NO_PROGRESS: "1"
+
+jobs:
+  rust-checks:
+    name: rust / fmt, advisories, clippy, unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LIBTORCH_ROOT: ${{ github.workspace }}/.cache/libtorch-cpu
+      LIBTORCH: ${{ github.workspace }}/.cache/libtorch-cpu/torch
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        working-directory: rust
+        run: rustup toolchain install
+      - name: Check formatting
+        working-directory: rust
+        run: cargo fmt --check
+      - name: Audit Cargo.lock against the RustSec advisories
+        working-directory: rust
+        env:
+          CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+          CARGO_DENY_VERSION: 0.22.3
+        run: |
+          name="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
+          archive="$RUNNER_TEMP/$name.tar.gz"
+          curl --fail --location --silent --show-error \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/$name.tar.gz" \
+            --output "$archive"
+          printf '%s  %s\n' "$CARGO_DENY_SHA256" "$archive" | sha256sum --check -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" "$name/cargo-deny"
+          "$RUNNER_TEMP/$name/cargo-deny" --locked check advisories
+      - name: Restore the CPU libtorch
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.LIBTORCH_ROOT }}
+          key: libtorch-cpu-${{ runner.os }}-${{ env.TORCH_VERSION }}-${{ env.TORCH_WHEEL_SHA256 }}
+      - name: Fetch and verify the CPU libtorch when not cached
+        run: |
+          if [ ! -f "$LIBTORCH/lib/libtorch_cpu.so" ]; then
+            wheel="$RUNNER_TEMP/torch-cpu.whl"
+            curl --fail --location --silent --show-error "$TORCH_WHEEL_URL" --output "$wheel"
+            printf '%s  %s\n' "$TORCH_WHEEL_SHA256" "$wheel" | sha256sum --check -
+            mkdir -p "$LIBTORCH_ROOT"
+            unzip -q "$wheel" 'torch/lib/*' 'torch/include/*' -d "$LIBTORCH_ROOT"
+            rm "$wheel"
+          fi
+          test ! -e "$LIBTORCH/lib/libtorch_cuda.so"
+      - name: Restore the Cargo registry and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            rust/target
+          key: rust-target-${{ runner.os }}-torch${{ env.TORCH_VERSION }}-cpu-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+      - name: Lint with clippy
+        working-directory: rust
+        run: cargo clippy --release --locked --all-targets -- -D warnings
+      - name: Run the unit tests
+        working-directory: rust
+        run: cargo test --release --locked --lib --bins
+
+  rust-parity:
+    name: rust / parity against Python goldens (CPU)
+    needs: rust-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HF_HOME: ${{ github.workspace }}/.cache/huggingface
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      LIBTORCH_ROOT: ${{ github.workspace }}/.cache/libtorch-cpu
+      LIBTORCH: ${{ github.workspace }}/.cache/libtorch-cpu/torch
+      # The goldens and the Rust engine run on the same runner with the same thread count: libtorch's
+      # CPU float results depend on both.
+      MKL_NUM_THREADS: "2"
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        working-directory: rust
+        run: rustup toolchain install
+      - name: Restore the CPU libtorch
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.LIBTORCH_ROOT }}
+          key: libtorch-cpu-${{ runner.os }}-${{ env.TORCH_VERSION }}-${{ env.TORCH_WHEEL_SHA256 }}
+      - name: Fetch and verify the CPU libtorch when not cached
+        run: |
+          if [ ! -f "$LIBTORCH/lib/libtorch_cpu.so" ]; then
+            wheel="$RUNNER_TEMP/torch-cpu.whl"
+            curl --fail --location --silent --show-error "$TORCH_WHEEL_URL" --output "$wheel"
+            printf '%s  %s\n' "$TORCH_WHEEL_SHA256" "$wheel" | sha256sum --check -
+            mkdir -p "$LIBTORCH_ROOT"
+            unzip -q "$wheel" 'torch/lib/*' 'torch/include/*' -d "$LIBTORCH_ROOT"
+            rm "$wheel"
+          fi
+          test ! -e "$LIBTORCH/lib/libtorch_cuda.so"
+      - name: Restore the Cargo registry and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            rust/target
+          key: rust-target-${{ runner.os }}-torch${{ env.TORCH_VERSION }}-cpu-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: 0.11.21
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-suffix: rust-parity-3.12-${{ github.event_name }}
+      - name: Recreate the locked environment
+        run: uv sync --python 3.12 --frozen
+      - name: Verify checkpoint and tokenizer evidence
+        run: >-
+          .venv/bin/python scripts/verify_checkpoint_manifest.py
+          --manifest evidence/checkpoint-manifest.json
+          --output "$RUNNER_TEMP/checkpoint-verification.json"
+          --snapshot-dir "$RUNNER_TEMP/checkpoint-snapshot"
+      - name: Write the Python goldens from the verified snapshot
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: >-
+          .venv/bin/python rust/parity/make_goldens.py
+          --out "$RUNNER_TEMP/parity-goldens" --devices cpu
+          --model-dir "$RUNNER_TEMP/checkpoint-snapshot/checkpoint"
+          --tokenizer-dir "$RUNNER_TEMP/checkpoint-snapshot/tokenizer"
+      - name: Compare the Rust engine with the goldens
+        working-directory: rust
+        env:
+          KRONOS_GOLDEN_DIR: ${{ runner.temp }}/parity-goldens
+        run: cargo test --release --locked --test parity -- --nocapture --test-threads=1

@@ -1,5 +1,5 @@
-//! `KronosPredictor.forecast` for one series: history cut, normalisation, autoregressive decode,
-//! de-normalisation and per-path candle repair (`model/kronos.py`), without the KV cache.
+//! `KronosPredictor.forecast` for one series: history cut, normalisation, autoregressive decode with
+//! the optional KV cache, de-normalisation and per-path candle repair (`model/kronos.py`).
 
 use std::path::Path;
 
@@ -7,7 +7,7 @@ use tch::{Device, Kind, Tensor};
 
 use crate::calendar;
 use crate::error::{request, Result};
-use crate::predictor::Kronos;
+use crate::predictor::{Kronos, KvCache};
 use crate::sampling::{
     draw, probabilities, to_f32_vec, uniform_tensor, SamplingParams, UniformSource,
 };
@@ -61,6 +61,9 @@ pub struct ForecastRequest {
     pub sampling: SamplingParams,
     /// Wall-clock seconds of the `pred_len` forecast bars.
     pub future_wall_seconds: Vec<i64>,
+    /// `use_cache`: append-only KV cache until the window slides, then full recomputation. Off by
+    /// default, as in Python; in exact arithmetic the forecast does not depend on it.
+    pub use_cache: bool,
 }
 
 /// Normalisation statistics: float32 mean and population std per column.
@@ -292,8 +295,13 @@ impl Engine {
         })
     }
 
-    /// `auto_regressive_inference` for one series without the KV cache: normalised context `[1, L, 6]`,
-    /// stamps `[1, L, 5]` and `[1, H, 5]` (int64). Returns paths `[N, H, 6]` in normalised units.
+    /// `auto_regressive_inference` for one series: normalised context `[1, L, 6]`, stamps `[1, L, 5]`
+    /// and `[1, H, 5]` (int64). Returns paths `[N, H, 6]` in normalised units.
+    ///
+    /// With `req.use_cache`, the first step prefills a cache of `max_context` positions with the
+    /// history window of the single series and repeats it to every path; each later step appends the
+    /// previous step's tokens as one row. Once the window would pass `max_context`, the cache is
+    /// dropped for good and every remaining step recomputes the window, as without the cache.
     pub fn generate(
         &self,
         x_norm: &Tensor,
@@ -332,15 +340,41 @@ impl Engine {
         let u = uniform_tensor(uniforms, &[horizon, 2, n], device)?;
         let s1_steps = Tensor::zeros([horizon, n], (Kind::Int64, device));
         let s2_steps = Tensor::zeros([horizon, n], (Kind::Int64, device));
+        let mut cache: Option<KvCache> = None;
         for i in 0..horizon {
             let end = history + i;
             let start = (end - self.max_context).max(0);
             let len = end - start;
-            let (logits, context) = self.model.decode_s1_last(
-                &full_pre.narrow(1, start, len),
-                &full_post.narrow(1, start, len),
-                &stamps.narrow(1, start, len),
-            );
+            let (logits, context) = if req.use_cache && i == 0 {
+                let mut prefill = self.model.new_cache(1, self.max_context);
+                let (logits, _) = self.model.decode_s1_cached(
+                    &pre.narrow(1, start, len),
+                    &post.narrow(1, start, len),
+                    &x_stamp.narrow(1, start, len),
+                    &mut prefill,
+                )?;
+                if n > 1 {
+                    prefill.repeat_interleave(n);
+                }
+                let context = prefill.context();
+                cache = Some(prefill);
+                (logits.repeat_interleave_self_int(n, 0, None), context)
+            } else if let Some(c) = cache.as_mut().filter(|_| end <= self.max_context) {
+                self.model.decode_s1_cached(
+                    &full_pre.narrow(1, end - 1, 1),
+                    &full_post.narrow(1, end - 1, 1),
+                    &stamps.narrow(1, end - 1, 1),
+                    c,
+                )?
+            } else {
+                // A slid window changes every hidden state and rotary origin: never reuse the cache.
+                cache = None;
+                self.model.decode_s1_last(
+                    &full_pre.narrow(1, start, len),
+                    &full_post.narrow(1, start, len),
+                    &stamps.narrow(1, start, len),
+                )
+            };
             let s1 = draw(
                 &probabilities(&logits.select(1, -1), &req.sampling),
                 &u.get(i).get(0),

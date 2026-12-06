@@ -47,4 +47,11 @@ symbol on white.
 The wordmark is IBM Plex Mono SemiBold, converted to outlines. IBM Plex is
 © IBM Corp. and licensed under the SIL Open Font License 1.1.
 
-No trademark search has been done for the mark.
+## Name and trademarks
+
+A preliminary web search on 2026-12-06 found no other product called
+kronos-next. That search is not a legal clearance. "Kronos" on its own is a
+registered trademark of UKG Inc. for workforce-management software, and many
+unrelated open-source projects use the word. kronos-next takes its name from
+the upstream Kronos model and is not affiliated with UKG. No search has been
+done for the symbol.
