@@ -19,6 +19,7 @@ repository.
 - Rust engine: the optional append-only KV cache of the Python engine (`use_cache`, `--use-cache`), checked against Python goldens including a case whose window slides past `max_context`.
 - CI builds, audits and tests the Rust engine on a CPU-only libtorch and runs its parity tests against Python goldens written on the same runner.
 - Opt-in residual calibration scoped by instrument, timeframe and horizon (`kronos_ops.scoped_calibration`), with explicit label/scale availability, one target per scoped origin, provenance checks, volatility-scaled residuals and empirical distribution scoring. Legacy calibration APIs remain unchanged.
+- Immutable revision pins and separate evidence manifests for every advertised released checkpoint pair. Additional CI verification downloads and hashes the mini/2k and base/base-tokenizer artifacts before issuing integrity receipts; source observations distinguish small-file bytes from publisher-declared weight hashes.
 
 ### Changed
 
@@ -29,6 +30,7 @@ repository.
 
 - Chunked forecasting sizes requests from the history actually consumed by the predictor, capped at `max_context`. Older rows no longer reduce chunk capacity or cause false workspace/token-slot rejections. Corrected chunk partitions can change sampled paths for the same seed on long inputs.
 - Rust CLI: CSV timestamps with impossible dates (February 30 rolled into March), nonzero fractional seconds (truncated) or a nonzero UTC offset (dropped) are now rejected with an error; a file must use one clock (naive, or UTC marked `Z`/`+00:00`), UTC output keeps its `Z`, and timestamp extension checks for overflow. Files with such timestamps that ran before now fail.
+- The web UI now pins Kronos-mini, Kronos-base and Tokenizer-2k as well as the existing small/base-tokenizer pair, so advertised model loads no longer follow a moving default branch.
 
 ## [0.1.0] - 2026-12-06
 

@@ -42,6 +42,7 @@ from kronos_ops.research_reports import (
 )
 from kronos_ops.training_jobs import TrainingJobError
 from kronos_ops.local_io import read_regular_bytes_nofollow
+from kronos_ops.checkpoint_registry import PINNED_HUB_REVISIONS  # noqa: E402
 
 try:
     from model import Kronos, KronosTokenizer, KronosPredictor
@@ -131,13 +132,6 @@ def _release_forecast_gpu():
 
 
 app.config["KRONOS_TRAINING_BEFORE_START"] = _release_forecast_gpu
-
-# Full Hub revisions of the checkpoints listed in evidence/checkpoint-manifest.json; other
-# repositories load from the Hub's default branch.
-PINNED_HUB_REVISIONS = {
-    'NeoQuasar/Kronos-small': '901c26c1332695a2a8f243eb2f37243a37bea320',
-    'NeoQuasar/Kronos-Tokenizer-base': '0e0117387f39004a9016484a186a908917e22426',
-}
 
 # Available model configurations
 AVAILABLE_MODELS = {

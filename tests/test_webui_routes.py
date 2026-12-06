@@ -1131,8 +1131,11 @@ def test_generic_data_open_rejects_symlink_swap(web, monkeypatch, extension, end
 def test_hub_checkpoints_load_at_the_revisions_of_the_checkpoint_manifest(web, monkeypatch):
     from tests.test_core_numerics import tiny_pair
 
-    manifest = json.loads((ROOT / "evidence" / "checkpoint-manifest.json").read_text())
-    pinned = {artifact["repo_id"]: artifact["revision"] for artifact in manifest["artifacts"]}
+    pinned = {}
+    for filename in ("checkpoint-manifest.json", "checkpoint-manifest-mini.json", "checkpoint-manifest-base.json"):
+        manifest = json.loads((ROOT / "evidence" / filename).read_text())
+        for artifact in manifest["artifacts"]:
+            assert pinned.setdefault(artifact["repo_id"], artifact["revision"]) == artifact["revision"]
     assert web_app.PINNED_HUB_REVISIONS == pinned
     tiny_model, tiny_tokenizer = tiny_pair()
     loads = []
@@ -1145,13 +1148,15 @@ def test_hub_checkpoints_load_at_the_revisions_of_the_checkpoint_manifest(web, m
 
     monkeypatch.setattr(web_app.KronosTokenizer, "from_pretrained", record(tiny_tokenizer))
     monkeypatch.setattr(web_app.Kronos, "from_pretrained", record(tiny_model))
-    for key in ("kronos-small", "kronos-base"):
+    for key in ("kronos-mini", "kronos-small", "kronos-base"):
         assert web.client.post("/api/load-model", json={"model_key": key, "device": "cpu"}).status_code == 200
     assert loads == [
+        ("NeoQuasar/Kronos-Tokenizer-2k", pinned["NeoQuasar/Kronos-Tokenizer-2k"]),
+        ("NeoQuasar/Kronos-mini", pinned["NeoQuasar/Kronos-mini"]),
         ("NeoQuasar/Kronos-Tokenizer-base", pinned["NeoQuasar/Kronos-Tokenizer-base"]),
         ("NeoQuasar/Kronos-small", pinned["NeoQuasar/Kronos-small"]),
         ("NeoQuasar/Kronos-Tokenizer-base", pinned["NeoQuasar/Kronos-Tokenizer-base"]),
-        ("NeoQuasar/Kronos-base", None),  # not in the manifest: the Hub's default branch, as before
+        ("NeoQuasar/Kronos-base", pinned["NeoQuasar/Kronos-base"]),
     ]
 
 

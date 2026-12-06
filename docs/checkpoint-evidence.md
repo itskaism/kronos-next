@@ -27,6 +27,62 @@ Each entry also pins `.gitattributes`, `README.md`, and `config.json`, including
 size and SHA-256. Hashing the model card is required because it is the evidence
 source for the declared `license: mit` metadata.
 
+## Additional released pairs
+
+`kronos_ops/checkpoint_registry.py` exposes immutable revision pins for all
+three advertised models. The existing small manifest and numerical regression
+fixtures remain unchanged. Two additional manifests use the same strict
+two-role schema and authorization policy:
+
+| Manifest | Predictor | Tokenizer |
+| --- | --- | --- |
+| `evidence/checkpoint-manifest-mini.json` | Kronos-mini | Kronos-Tokenizer-2k |
+| `evidence/checkpoint-manifest-base.json` | Kronos-base | Kronos-Tokenizer-base |
+
+The new artifact identities are:
+
+| Repository | Revision | Expected weight SHA-256 |
+| --- | --- | --- |
+| `NeoQuasar/Kronos-mini` | `f4e68697d9d5aed55cef5c96aabc3376bcad9f81` | `a7d5f37e2e9fbd9891f7d7d4f72574512dd1f704fee14223e0a8cd0fbf54197c` |
+| `NeoQuasar/Kronos-base` | `2b554741eca47781b64468546e77fef3e85130e6` | `abff193acab6db1a0368e9773e75799d11403b6d054ee6d5f0a11aeabc5f4b83` |
+| `NeoQuasar/Kronos-Tokenizer-2k` | `26966d0035065a0cae0ebad7af8ece35bc1fb51c` | `b97ec46b3b72160509e289183eaf7bdf5f0dac5bb9b49522f6d46638a99a8717` |
+
+The authoritative inputs are the exact-revision Hub metadata APIs for
+[mini](https://huggingface.co/api/models/NeoQuasar/Kronos-mini/revision/f4e68697d9d5aed55cef5c96aabc3376bcad9f81?blobs=true),
+[base](https://huggingface.co/api/models/NeoQuasar/Kronos-base/revision/2b554741eca47781b64468546e77fef3e85130e6?blobs=true)
+and [Tokenizer-2k](https://huggingface.co/api/models/NeoQuasar/Kronos-Tokenizer-2k/revision/26966d0035065a0cae0ebad7af8ece35bc1fb51c?blobs=true),
+plus the exact committed files and LFS pointers linked in
+`evidence/checkpoint-registry-sources.json`.
+
+Those source observations were acquired on 2026-12-06 over normal TLS. The
+revision returned by each API matched the requested full commit, and every
+small file and LFS pointer matched its Git blob ID. Downloaded `.gitattributes`,
+`README.md` and `config.json` bytes were hashed with SHA-256. The expected weight
+hash and size come from each committed LFS pointer and agree with Hub metadata.
+Weight payloads were not downloaded during this source acquisition, so the
+record explicitly sets `weight_payloads_verified: false`. Its `metadata_hash`
+binds the observations; it is not a checkpoint-verification receipt.
+
+The additional `checkpoint-registry` CI job runs the existing verifier on
+both manifests, downloading and hashing every complete artifact before issuing
+receipts. It uploads only those JSON receipts. Numeric reference parity remains
+scoped to the small/base-tokenizer pair. All manifests retain the existing
+research/provenance policy; artifact integrity makes no forecast-quality claim.
+
+To perform the same full-byte verification manually, choose fresh output and
+snapshot paths and run, for example:
+
+```bash
+python scripts/verify_checkpoint_manifest.py \
+  --manifest evidence/checkpoint-manifest-mini.json \
+  --output /tmp/kronos-mini-verification.json \
+  --snapshot-dir /tmp/kronos-mini-snapshot
+```
+
+This uses the same anonymous, environment-isolated Hub transport described
+below. A network failure leaves the verification incomplete; source metadata
+alone never substitutes for its receipt.
+
 ## Conservative legal and provenance status
 
 The exact model cards declare `license: mit`. This receipt records that hosted

@@ -1,0 +1,150 @@
+{
+  "artifacts": [
+    {
+      "files": [
+        {
+          "git_blob_sha1": "a6344aac8c09253b3b630fb776ae94478aa0275b",
+          "path": ".gitattributes",
+          "payload_downloaded": true,
+          "sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361",
+          "size_bytes": 1519,
+          "source": "downloaded-bytes",
+          "source_sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361",
+          "source_url": "https://huggingface.co/NeoQuasar/Kronos-Tokenizer-2k/raw/26966d0035065a0cae0ebad7af8ece35bc1fb51c/.gitattributes"
+        },
+        {
+          "git_blob_sha1": "8dc7ce987e1357f2984170e65fdfa543d52984a2",
+          "path": "README.md",
+          "payload_downloaded": true,
+          "sha256": "4fedbedb718884f0bb39182511a000e37b298440743817b0458bf6666263ef70",
+          "size_bytes": 8861,
+          "source": "downloaded-bytes",
+          "source_sha256": "4fedbedb718884f0bb39182511a000e37b298440743817b0458bf6666263ef70",
+          "source_url": "https://huggingface.co/NeoQuasar/Kronos-Tokenizer-2k/raw/26966d0035065a0cae0ebad7af8ece35bc1fb51c/README.md"
+        },
+        {
+          "git_blob_sha1": "d17521b9d532419e3f173460e5e6b95ee4c0787d",
+          "path": "config.json",
+          "payload_downloaded": true,
+          "sha256": "0b30a443affb03e05a876a083857de9164f899feb7b4d261da02c485c9a3e3b6",
+          "size_bytes": 301,
+          "source": "downloaded-bytes",
+          "source_sha256": "0b30a443affb03e05a876a083857de9164f899feb7b4d261da02c485c9a3e3b6",
+          "source_url": "https://huggingface.co/NeoQuasar/Kronos-Tokenizer-2k/raw/26966d0035065a0cae0ebad7af8ece35bc1fb51c/config.json"
+        },
+        {
+          "git_blob_sha1": "5265bd1fda257369b57e6fa66e50a09d17c602ac",
+          "path": "model.safetensors",
+          "payload_downloaded": false,
+          "sha256": "b97ec46b3b72160509e289183eaf7bdf5f0dac5bb9b49522f6d46638a99a8717",
+          "size_bytes": 15842376,
+          "source": "git-lfs-pointer",
+          "source_sha256": "7d5f5a0699e5f84ccb135cb801a0435cecdb1de965d7a88d0727f5cffdd27557",
+          "source_url": "https://huggingface.co/NeoQuasar/Kronos-Tokenizer-2k/raw/26966d0035065a0cae0ebad7af8ece35bc1fb51c/model.safetensors"
+        }
+      ],
+      "metadata_url": "https://huggingface.co/api/models/NeoQuasar/Kronos-Tokenizer-2k/revision/26966d0035065a0cae0ebad7af8ece35bc1fb51c?blobs=true",
+      "repo_id": "NeoQuasar/Kronos-Tokenizer-2k",
+      "revision": "26966d0035065a0cae0ebad7af8ece35bc1fb51c"
+    },
+    {
+      "files": [
+        {
+          "git_blob_sha1": "a6344aac8c09253b3b630fb776ae94478aa0275b",
+          "path": ".gitattributes",
+          "payload_downloaded": true,
+          "sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361",
+          "size_bytes": 1519,
+          "source": "downloaded-bytes",
+          "source_sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361",
+          "source_url": "https://huggingface.co/NeoQuasar/Kronos-base/raw/2b554741eca47781b64468546e77fef3e85130e6/.gitattributes"
+        },
+        {
+          "git_blob_sha1": "1a2dbfe2fa6b9c73a609c3917a55040aa9d52ef2",
+          "path": "README.md",
+          "payload_downloaded": true,
+          "sha256": "73fccc29fd1cda62e7e2b0467c0d2b6f5b551b46a4f4cac0c7bca51c0a0b4697",
+          "size_bytes": 8841,
+          "source": "downloaded-bytes",
+          "source_sha256": "73fccc29fd1cda62e7e2b0467c0d2b6f5b551b46a4f4cac0c7bca51c0a0b4697",
+          "source_url": "https://huggingface.co/NeoQuasar/Kronos-base/raw/2b554741eca47781b64468546e77fef3e85130e6/README.md"
+        },
+        {
+          "git_blob_sha1": "b38b53ec92facc89fc178f641a951cbe9730ecc7",
+          "path": "config.json",
+          "payload_downloaded": true,
+          "sha256": "77ebc3038b647709b92be002f801d72e1a385f4c8c2c5aa1cc6cf21fcfe44eb2",
+          "size_bytes": 228,
+          "source": "downloaded-bytes",
+          "source_sha256": "77ebc3038b647709b92be002f801d72e1a385f4c8c2c5aa1cc6cf21fcfe44eb2",
+          "source_url": "https://huggingface.co/NeoQuasar/Kronos-base/raw/2b554741eca47781b64468546e77fef3e85130e6/config.json"
+        },
+        {
+          "git_blob_sha1": "72c493a949886e90774a02b6986c761c56816948",
+          "path": "model.safetensors",
+          "payload_downloaded": false,
+          "sha256": "abff193acab6db1a0368e9773e75799d11403b6d054ee6d5f0a11aeabc5f4b83",
+          "size_bytes": 409264008,
+          "source": "git-lfs-pointer",
+          "source_sha256": "315382be96ab9bd28023a817741aed746d3141daa49efad7ddf7856139544b29",
+          "source_url": "https://huggingface.co/NeoQuasar/Kronos-base/raw/2b554741eca47781b64468546e77fef3e85130e6/model.safetensors"
+        }
+      ],
+      "metadata_url": "https://huggingface.co/api/models/NeoQuasar/Kronos-base/revision/2b554741eca47781b64468546e77fef3e85130e6?blobs=true",
+      "repo_id": "NeoQuasar/Kronos-base",
+      "revision": "2b554741eca47781b64468546e77fef3e85130e6"
+    },
+    {
+      "files": [
+        {
+          "git_blob_sha1": "a6344aac8c09253b3b630fb776ae94478aa0275b",
+          "path": ".gitattributes",
+          "payload_downloaded": true,
+          "sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361",
+          "size_bytes": 1519,
+          "source": "downloaded-bytes",
+          "source_sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361",
+          "source_url": "https://huggingface.co/NeoQuasar/Kronos-mini/raw/f4e68697d9d5aed55cef5c96aabc3376bcad9f81/.gitattributes"
+        },
+        {
+          "git_blob_sha1": "1a2dbfe2fa6b9c73a609c3917a55040aa9d52ef2",
+          "path": "README.md",
+          "payload_downloaded": true,
+          "sha256": "73fccc29fd1cda62e7e2b0467c0d2b6f5b551b46a4f4cac0c7bca51c0a0b4697",
+          "size_bytes": 8841,
+          "source": "downloaded-bytes",
+          "source_sha256": "73fccc29fd1cda62e7e2b0467c0d2b6f5b551b46a4f4cac0c7bca51c0a0b4697",
+          "source_url": "https://huggingface.co/NeoQuasar/Kronos-mini/raw/f4e68697d9d5aed55cef5c96aabc3376bcad9f81/README.md"
+        },
+        {
+          "git_blob_sha1": "93bce6627b291219e82c0da530c11658979d8328",
+          "path": "config.json",
+          "payload_downloaded": true,
+          "sha256": "70daca2cb11e3a979dd6b8ac12ee08e2aace877acf28f5b8dfb4fe5609736201",
+          "size_bytes": 225,
+          "source": "downloaded-bytes",
+          "source_sha256": "70daca2cb11e3a979dd6b8ac12ee08e2aace877acf28f5b8dfb4fe5609736201",
+          "source_url": "https://huggingface.co/NeoQuasar/Kronos-mini/raw/f4e68697d9d5aed55cef5c96aabc3376bcad9f81/config.json"
+        },
+        {
+          "git_blob_sha1": "6b1196d5c3030f595beae9dd06cf53ba578fc455",
+          "path": "model.safetensors",
+          "payload_downloaded": false,
+          "sha256": "a7d5f37e2e9fbd9891f7d7d4f72574512dd1f704fee14223e0a8cd0fbf54197c",
+          "size_bytes": 16440776,
+          "source": "git-lfs-pointer",
+          "source_sha256": "62342d3a389406a6e64f78045a28c00a120083a61225a2bc980b100b69d4ffa5",
+          "source_url": "https://huggingface.co/NeoQuasar/Kronos-mini/raw/f4e68697d9d5aed55cef5c96aabc3376bcad9f81/model.safetensors"
+        }
+      ],
+      "metadata_url": "https://huggingface.co/api/models/NeoQuasar/Kronos-mini/revision/f4e68697d9d5aed55cef5c96aabc3376bcad9f81?blobs=true",
+      "repo_id": "NeoQuasar/Kronos-mini",
+      "revision": "f4e68697d9d5aed55cef5c96aabc3376bcad9f81"
+    }
+  ],
+  "kind": "revision-metadata-and-small-file-observations",
+  "metadata_hash": "30ef5a1abcc81647c87bf74b26c9bda3dd529fe6f44afd7f5542e47c1129b1c6",
+  "observed_on": "2026-12-06",
+  "schema_version": 1,
+  "weight_payloads_verified": false
+}

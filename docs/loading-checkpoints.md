@@ -7,10 +7,11 @@ missing. This page shows how to load the released checkpoints when that
 website is slow, blocked or not reachable at all, and what each error message
 means.
 
-Every command on this page was run on Linux on 2026-12-06 with
-`huggingface_hub` 0.33.1 (the version `uv.lock` pins), inside the project's
-virtual environment, from the repository root. Other `huggingface_hub`
-versions may name commands or messages differently.
+The local-folder and cache behavior below was tested on Linux on 2026-12-06
+with `huggingface_hub` 0.33.1 (the version `uv.lock` pins), inside the project's
+virtual environment, from the repository root. The expanded revision registry
+has separate [source observations and artifact checks](checkpoint-evidence.md#additional-released-pairs).
+Other `huggingface_hub` versions may name commands or messages differently.
 
 ## Released checkpoints and their pairs
 
@@ -141,19 +142,33 @@ error. If a mirror works for you, the rest of this page applies unchanged.
 ## The web UI
 
 The web UI loads hub models by repository id. `PINNED_HUB_REVISIONS` in
-`webui/app.py` pins two of them to full commits:
+`kronos_ops/checkpoint_registry.py` pins every advertised model and tokenizer
+to a full commit:
 
 | Repository | Commit |
 | --- | --- |
+| `NeoQuasar/Kronos-mini` | `f4e68697d9d5aed55cef5c96aabc3376bcad9f81` |
 | `NeoQuasar/Kronos-small` | `901c26c1332695a2a8f243eb2f37243a37bea320` |
+| `NeoQuasar/Kronos-base` | `2b554741eca47781b64468546e77fef3e85130e6` |
+| `NeoQuasar/Kronos-Tokenizer-2k` | `26966d0035065a0cae0ebad7af8ece35bc1fb51c` |
 | `NeoQuasar/Kronos-Tokenizer-base` | `0e0117387f39004a9016484a186a908917e22426` |
 
-`NeoQuasar/Kronos-mini`, `NeoQuasar/Kronos-Tokenizer-2k` and
-`NeoQuasar/Kronos-base` load from the default branch, `main`.
+Library callers can use the same immutable mapping explicitly:
 
-Offline, a pinned model loads only when the cache holds that exact commit,
-and an unpinned one only when the cache knows which commit `main` was. To
-prepare a cache for the web UI's Kronos-small offline:
+```python
+from model import Kronos
+from kronos_ops.checkpoint_registry import PINNED_HUB_REVISIONS
+
+repo_id = "NeoQuasar/Kronos-mini"
+model = Kronos.from_pretrained(repo_id, revision=PINNED_HUB_REVISIONS[repo_id], strict=True)
+```
+
+The Hub mixin's default behavior is unchanged when callers omit `revision`.
+Custom local checkpoint folders continue to work. Pinning identifies files;
+the separate evidence verifier checks their bytes and creates integrity receipts.
+
+Offline, a pinned model loads only when the cache holds that exact commit.
+To prepare a cache for the web UI's Kronos-small offline:
 
 ```bash
 huggingface-cli download NeoQuasar/Kronos-small --revision 901c26c1332695a2a8f243eb2f37243a37bea320
