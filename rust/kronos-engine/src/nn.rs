@@ -159,6 +159,15 @@ impl RopeTable {
             k * &self.cos + rotate_half(k) * &self.sin,
         )
     }
+
+    /// Rotates `x` `[B, H, L, d]` at the absolute positions `start..start + L`, as
+    /// `forward_cached` rotates the rows it appends to a KV cache.
+    pub fn rotate_rows(&self, x: &Tensor, start: i64) -> Tensor {
+        let len = x.size()[2];
+        let cos = self.cos.narrow(2, start, len);
+        let sin = self.sin.narrow(2, start, len);
+        x * cos + rotate_half(x) * sin
+    }
 }
 
 struct Projections {
@@ -231,6 +240,67 @@ impl SelfAttention {
         );
         self.proj.merge(&out)
     }
+
+    /// An empty cache of `capacity` positions for `batch` rows.
+    pub fn new_cache(&self, batch: i64, capacity: i64, device: Device) -> LayerCache {
+        let size = [batch, self.proj.n_heads, capacity, self.proj.head_dim];
+        LayerCache {
+            key: Tensor::empty(size, (Kind::Float, device)),
+            value: Tensor::empty(size, (Kind::Float, device)),
+        }
+    }
+
+    /// `forward_cached`: projects the appended rows `x` `[B, L, d]`, rotates their queries and keys
+    /// at positions `start..start + L`, writes keys and values into `cache` and attends over every
+    /// cached key. A prefill (`start == 0`) is causal; a single appended row is the last position and
+    /// sees every key, so it takes no mask (float32, no dropout); a longer append takes the aligned
+    /// causal mask.
+    pub fn forward_cached(
+        &self,
+        x: &Tensor,
+        cache: &mut LayerCache,
+        start: i64,
+        rope: &RopeTable,
+    ) -> Tensor {
+        let len = x.size()[1];
+        let end = start + len;
+        let q = rope.rotate_rows(&self.proj.heads(&self.proj.q.forward(x)), start);
+        let k = rope.rotate_rows(&self.proj.heads(&self.proj.k.forward(x)), start);
+        let v = self.proj.heads(&self.proj.v.forward(x));
+        cache.key.narrow(2, start, len).copy_(&k);
+        cache.value.narrow(2, start, len).copy_(&v);
+        let mask = (start > 0 && len > 1).then(|| causal_allow_mask(len, end, x.device()));
+        let out = Tensor::scaled_dot_product_attention(
+            &q,
+            &cache.key.narrow(2, 0, end),
+            &cache.value.narrow(2, 0, end),
+            mask,
+            0.0,
+            start == 0,
+            None,
+            false,
+        );
+        self.proj.merge(&out)
+    }
+}
+
+/// Rotated keys and values of one attention layer, `[B, H, capacity, d / H]` each.
+pub struct LayerCache {
+    key: Tensor,
+    value: Tensor,
+}
+
+/// A buffer `[B * n, ...]` whose entries `0..length` along `dim` repeat each batch row of `old` `n`
+/// times; the remaining entries are left uninitialised, as `new_empty` leaves them in Python.
+pub fn repeat_rows(old: &Tensor, dim: i64, length: i64, n: i64) -> Tensor {
+    let mut size = old.size();
+    size[0] *= n;
+    let out = Tensor::empty(size.as_slice(), (old.kind(), old.device()));
+    out.narrow(dim, 0, length).copy_(
+        &old.narrow(dim, 0, length)
+            .repeat_interleave_self_int(n, 0, None),
+    );
+    out
 }
 
 /// `_causal_allow_mask`: query row `i` stands for key position `k_len - q_len + i` and may attend to
@@ -301,6 +371,37 @@ impl TransformerBlock {
         let x = x + self.attn.forward(&self.norm1.forward(x), rope);
         &x + self.ffn.forward(&self.norm2.forward(&x))
     }
+
+    /// `TransformerBlock.forward_cached`.
+    pub fn forward_cached(
+        &self,
+        x: &Tensor,
+        cache: &mut LayerCache,
+        start: i64,
+        rope: &RopeTable,
+    ) -> Tensor {
+        let x = x + self
+            .attn
+            .forward_cached(&self.norm1.forward(x), cache, start, rope);
+        &x + self.ffn.forward(&self.norm2.forward(&x))
+    }
+}
+
+/// The append-only caches of every block of a [`BlockStack`] and the rotary tables of all
+/// `capacity` positions (a row depends only on its position).
+pub struct StackCache {
+    layers: Vec<LayerCache>,
+    rope: Option<RopeTable>,
+}
+
+impl StackCache {
+    /// Repeats each batch row `n` times, copying positions `0..length`.
+    pub fn repeat_interleave(&mut self, n: i64, length: i64) {
+        for layer in &mut self.layers {
+            layer.key = repeat_rows(&layer.key, 2, length, n);
+            layer.value = repeat_rows(&layer.value, 2, length, n);
+        }
+    }
 }
 
 /// A stack of blocks whose rotary frequencies are identical, so one table per length serves all.
@@ -338,5 +439,34 @@ impl BlockStack {
         self.blocks
             .iter()
             .fold(x.shallow_clone(), |x, block| block.forward(&x, &rope))
+    }
+
+    /// Empty caches of `capacity` positions for `batch` rows.
+    pub fn new_cache(&self, batch: i64, capacity: i64, device: Device) -> StackCache {
+        StackCache {
+            layers: self
+                .blocks
+                .iter()
+                .map(|block| block.attn.new_cache(batch, capacity, device))
+                .collect(),
+            rope: self
+                .blocks
+                .first()
+                .map(|block| block.attn.rotary.table(capacity, device)),
+        }
+    }
+
+    /// Runs rows `x` `[B, L, d]` that stand for positions `start..start + L` through every block,
+    /// appending their keys and values to `cache`.
+    pub fn forward_cached(&self, x: &Tensor, cache: &mut StackCache, start: i64) -> Tensor {
+        let Some(rope) = &cache.rope else {
+            return x.shallow_clone();
+        };
+        self.blocks
+            .iter()
+            .zip(cache.layers.iter_mut())
+            .fold(x.shallow_clone(), |x, (block, layer)| {
+                block.forward_cached(&x, layer, start, rope)
+            })
     }
 }
