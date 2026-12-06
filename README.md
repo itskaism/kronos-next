@@ -162,6 +162,7 @@ Issue and pull request numbers refer to
 | Both tokenizer trainers pass the configured AdamW betas | | `finetune/train_tokenizer.py` |
 | A failed multi-GPU sequential run exits instead of waiting at a barrier | | `finetune_csv/train_sequential.py` |
 | The single-file CSV trainer gives validation and test windows the context rows that precede the split, so every bar after a boundary can be scored; those rows are never scored themselves | | `finetune_csv/finetune_base_model.py` |
+| The CSV dataset builds each item from arrays made once instead of a pandas selection per item; items are unchanged | | `finetune_csv/finetune_base_model.py` |
 | A `--config` save location reaches the derived Qlib checkpoint paths | PR #225 | `finetune/utils/exact_resume.py` |
 | Multi-GPU runs allow a collective to wait two hours instead of PyTorch's ten minutes (`KRONOS_DDP_TIMEOUT_MINUTES`) | | `finetune/utils/training_utils.py` |
 | Training logs: total training time counts from the start of training; the model size no longer prints `1000.0K` | PRs #402, #430 | `finetune/utils/training_utils.py` |
@@ -286,8 +287,9 @@ order and the rules are in the
 
 The first part is in [`rust/`](rust/README.md): an inference engine on
 libtorch that reproduces `KronosPredictor.forecast` for one series on the
-pinned checkpoints, bit for bit on CUDA in the maintainers' parity run. It has
-no KV cache yet and is not built in CI.
+pinned checkpoints, bit for bit on CUDA in the maintainers' parity run, with
+the same optional KV cache. CI builds it on a CPU-only libtorch and checks it
+against the Python engine.
 
 ## Contributing
 
@@ -320,3 +322,6 @@ If you use Kronos in research, cite the upstream paper:
 [MIT](LICENSE). The licence keeps the upstream copyright of ShiYu (2025) and
 of Yue Zhao (2024) for the binary spherical quantizer, and adds the
 kronos-next contributors (2026).
+
+kronos-next is not affiliated with the original Kronos authors, nor with UKG
+Inc., whose Kronos® products are unrelated to this project.

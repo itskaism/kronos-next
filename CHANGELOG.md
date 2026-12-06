@@ -10,6 +10,15 @@ repository.
 
 ## [Unreleased]
 
+### Added
+
+- Rust engine: the optional append-only KV cache of the Python engine (`use_cache`, `--use-cache`), checked against Python goldens including a case whose window slides past `max_context`.
+- CI builds, audits and tests the Rust engine on a CPU-only libtorch and runs its parity tests against Python goldens written on the same runner.
+
+### Changed
+
+- Training on CSV bars builds each dataset item from arrays made once, about 17 times faster in the maintainers' measurement; items and dataset identities are bit-identical, so earlier runs still resume.
+
 ### Fixed
 
 - Chunked forecasting sizes requests from the history actually consumed by the predictor, capped at `max_context`. Older rows no longer reduce chunk capacity or cause false workspace/token-slot rejections. Corrected chunk partitions can change sampled paths for the same seed on long inputs.
