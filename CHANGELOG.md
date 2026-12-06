@@ -12,6 +12,7 @@ repository.
 
 ### Added
 
+- Finite paired predictor ablation manifests and an append-only trial ledger that retains every seed, failed/missing trial and hashed evidence artifact without automatic winner or quality claims.
 - Optional bounded exact-window-batch tokenizer cache with immutable-state checks, cloned outputs and visible hit/miss counters.
 - Trained predictor exports bind exact frozen tokenizer and exported model state hashes, including merged LoRA weights, in versioned pairing metadata.
 - Configurable LoRA target projections and transformer blocks, validated before mutation and recorded with the resolved target paths in adapter lineage.
