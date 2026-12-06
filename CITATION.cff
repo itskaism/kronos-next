@@ -5,6 +5,8 @@ message: >-
   as software.
 type: software
 title: kronos-next
+version: 0.1.0
+date-released: 2026-12-06
 abstract: >-
   A community-maintained continuation of the Kronos foundation model for
   financial candlestick (K-line) forecasting.

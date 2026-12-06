@@ -10,6 +10,8 @@ repository.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-06
+
 ### Added
 
 - `KronosPredictor.forecast` and `forecast_batch` return a `ForecastResult` with raw and repaired sample paths, means, empirical quantiles and per-path volatility, first-touch and excursion statistics (upstream #5, #24, #125, #375).
