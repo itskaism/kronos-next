@@ -385,7 +385,9 @@ def _step_index(job_name: str, name: str) -> int:
 def test_rust_workflow_runs_for_rust_and_reference_changes_on_main_and_pull_requests() -> None:
     workflow = _workflow(RUST_WORKFLOW)
     triggers = _workflow_triggers(workflow)
-    paths = ["rust/**", "model/**", "evidence/checkpoint-manifest.json", "pyproject.toml", "uv.lock",
+    paths = ["rust/**", "model/**", "kronos_ops/rust_client.py", "tests/test_rust_process_client.py",
+             "tests/conftest.py", "scripts/run_network_isolated.py",
+             "evidence/checkpoint-manifest.json", "pyproject.toml", "uv.lock",
              ".github/workflows/rust.yml"]
     assert triggers == {
         "push": {"branches": ["main"], "paths": paths},
@@ -517,3 +519,24 @@ def test_rust_advisories_are_audited_without_exceptions() -> None:
     assert not zip_packages[0].get("dependencies")
     assert not {"zstd", "zstd-safe", "zstd-sys", "aes", "bzip2", "flate2"}.intersection(
         p["name"] for p in packages)
+
+
+def test_rust_json_client_gate_runs_the_compiled_worker_without_network() -> None:
+    steps = _rust_steps("rust-parity")
+    assert "--extra dev" in steps["Recreate the locked environment"]["run"]
+    build = steps["Build the native JSON worker"]
+    exercise = steps["Test real JSON process roundtrips with tiny checkpoints"]
+    assert build["run"] == "cargo build --release --locked --bin kronos-rs"
+    assert exercise["env"]["KRONOS_RUST_BIN"] == "${{ github.workspace }}/rust/target/release/kronos-rs"
+    assert exercise["env"]["HF_HUB_OFFLINE"] == "1"
+    command = " ".join(exercise["run"].split())
+    assert "scripts/run_network_isolated.py --" in command
+    assert "python -m pytest tests/test_rust_process_client.py --disable-socket" in command
+    assert "--require-native-rust" in command
+    for event in ("push", "pull_request"):
+        paths = _workflow_triggers(_workflow(RUST_WORKFLOW))[event]["paths"]
+        assert "tests/conftest.py" in paths
+        assert "scripts/run_network_isolated.py" in paths
+    assert _step_index("rust-parity", "Build the native JSON worker") < _step_index(
+        "rust-parity", "Test real JSON process roundtrips with tiny checkpoints"
+    )

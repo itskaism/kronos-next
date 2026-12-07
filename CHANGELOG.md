@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- A stdlib Rust process client runs independent forecast series in one native invocation and model load, with real-worker CI for batch results, optional channels, failures and cache transitions. Repeated calls reload checkpoints; this explicit offline interface does not replace `KronosPredictor`.
+
 - Rust `forecast-json` accepts bounded batches of OHLC/OHLCV/OHLCVA series and returns raw/repaired paths and the existing mean with one model load. It reuses engine validation and imputation; allocation bounds use overflow-safe arithmetic.
 
 - Rust `forecast --quantiles` exposes linearly interpolated pointwise empirical quantiles, computed on raw paths by default with an explicit repaired-path option and checked against NumPy golden paths.

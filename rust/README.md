@@ -67,7 +67,7 @@ kernel tool at an early stage.
 | Chunked path generation (`kronos_ops/forecast_chunks.py`) | Not ported. |
 | ONNX backend | Not ported; this engine runs libtorch only. |
 | pandas inputs with timezones | The engine takes wall-clock seconds. The CLI accepts consistently naive or UTC whole-second timestamps; other offsets and mixed clocks are rejected. |
-| Python bindings | None yet. |
+| Python bindings | Explicit stdlib process client for offline batches; no in-process binding or transparent `KronosPredictor` replacement. |
 | Other checkpoints (Kronos-mini, Kronos-base) | Not tested. |
 | Fine-tuning | Out of scope: training stays in PyTorch. |
 
@@ -421,3 +421,35 @@ The adapter supports 1–64 series, at most two million retained output cells,
 the existing engine bounds; this interface does not silently repartition paths
 or introduce a second workspace formula. Large jobs can submit explicit separate
 batches. There are no checkpoint trust receipts or implicit calibration claims.
+
+## Python process client for offline batches
+
+`kronos_ops.rust_client.forecast_rust` sends a whole JSON batch to one local
+`kronos-rs` invocation. This is useful when the caller needs the Rust executable
+without loading libtorch 2.11 into the Python process using torch 2.13, or when an
+offline job already stores inputs as JSON. It is not an in-process binding and
+does not replace `KronosPredictor` transparently.
+
+```python
+import json
+from pathlib import Path
+from kronos_ops.rust_client import forecast_rust
+
+request = json.loads(Path("request.json").read_text())  # combine independent series here
+result = forecast_rust(request, executable="rust/target/release/kronos-rs",
+                       model_dir="checkpoints/model", tokenizer_dir="checkpoints/tokenizer",
+                       device="cpu", timeout=300)
+Path("result.json").write_text(json.dumps(result))
+```
+
+Every call starts a process and loads checkpoints, **once for the entire batch**.
+For repeated interactive single-series forecasts, use a reused Python predictor
+unless a measured workload justifies this overhead. No latency gain is claimed.
+The client uses no shell, validates output identity/shapes/finiteness, limits wire
+sizes, and propagates native failures and timeouts. It issues no trust receipt.
+
+CI builds the real worker and requires its path with `--require-native-rust`;
+a missing executable is a failure, not a silently skipped test. Native tests
+exercise two-series batches, independent ordering, repeated calls, missing
+channels, malformed requests and both cache policies across a sliding window.
+Small stand-in workers separately test process failures and response validation.
