@@ -1,0 +1,10 @@
+[package]
+name = "zip"
+version = "0.6.6"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Fail-closed API compatibility for unused tch NPZ support; no archive implementation"
+
+[lib]
+path = "src/lib.rs"
