@@ -820,6 +820,25 @@ class KronosPredictor:
                                    top_p, sample_count, verbose, seed, use_cache, provenance,
                                    None if timeframe is None else [timeframe])
 
+    def _normalize_history(self, values):
+        """Normalize one OHLCVA history using exactly the rows consumed by forecasting.
+
+        Return float32 values, mean, population std, unclipped and clipped values.
+        Internal diagnostics use this same path instead of duplicating the recipe.
+        """
+        values = np.asarray(values)
+        if values.ndim != 2 or values.shape[1] != len(COLUMNS) or not len(values):
+            raise ValueError("History must be nonempty [length, 6] OHLCVA values.")
+        with np.errstate(over="ignore", invalid="ignore"):
+            x = values[-self.max_context:].astype(np.float32)
+            if not np.isfinite(x).all():
+                raise ValueError("Input values exceed float32 inference range.")
+            mean, std = x.mean(axis=0), x.std(axis=0)
+            normalized = (x - mean) / (std + 1e-5)
+        if not all(np.isfinite(value).all() for value in (mean, std, normalized)):
+            raise ValueError("History normalization exceeds finite float32 range.")
+        return x, mean, std, normalized, np.clip(normalized, -self.clip, self.clip)
+
     def forecast_batch(self, df_list, x_timestamp_list, y_timestamp_list, pred_len,
                        T=1.0, top_k=0, top_p=0.9, sample_count=1, verbose=True,
                        seed=None, use_cache=False, provenance=None, timeframes=None):
@@ -882,11 +901,7 @@ class KronosPredictor:
             source_values = df[list(COLUMNS)].to_numpy(dtype=np.float64)
             if not np.isfinite(source_values).all():
                 raise ValueError("Input DataFrame contains NaN or infinite price/volume values.")
-            x = source_values.astype(np.float32)
-            if not np.isfinite(x).all():
-                raise ValueError("Input values exceed float32 inference range.")
-            mean, std = x.mean(axis=0), x.std(axis=0)
-            norm = np.clip((x - mean) / (std + 1e-5), -self.clip, self.clip)
+            x, mean, std, _, norm = self._normalize_history(source_values)
             normalization = {"mean": mean.tolist(), "std": std.tolist(), "epsilon": 1e-5,
                              "clip": self.clip, "dtype": "float32", "ddof": 0}
             history_iso, future_iso = [t.isoformat() for t in xt], [t.isoformat() for t in yt]

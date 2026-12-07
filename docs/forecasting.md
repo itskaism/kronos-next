@@ -230,3 +230,22 @@ Add `--plot` to the [local XAUUSD command](#local-xauusd-examples) to compare
 observed and forecast closes from your own CSV. No bundled market plot is an
 XAUUSD training result. The OHLC-only variant is
 [`examples/prediction_wo_vol_example.py`](../examples/prediction_wo_vol_example.py).
+
+## Tokenizer reconstruction audit
+
+`kronos_ops.tokenizer_audit.audit_tokenizer(predictor, windows, timestamps,
+provenance={"synthetic": False, "source": "...", "split": "train"})` accepts
+raw `[windows, history, 6]` OHLCVA arrays and one ordered timestamp sequence per
+window. It checks the model/tokenizer pair and calls the predictor's own
+normalization helper after truncating to `max_context`. Both modules temporarily
+enter eval mode; every submodule's prior mode is restored, including on failure.
+Do not train or mutate their weights concurrently with this diagnostic.
+
+The JSON-safe result records per-channel normalized/raw MAE and RMSE, clipping
+and OHLC repair fractions, token frequencies/entropy, consumed-data hashes,
+current checkpoint identities, and caller-declared provenance. Set
+`absent_channels=("volume", "amount")` only for explicit zero sentinels; their
+metrics describe missing-data placeholders. `batch_size` controls temporary
+inference memory. Reconstruction on historical windows does not measure
+forecasting skill, and overlapping windows repeat observations. Fit any later
+representation or downstream model only on the designated training split.
