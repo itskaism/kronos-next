@@ -12,6 +12,34 @@ use tch::{Device, Kind, Tensor};
 
 use crate::error::{Error, Result};
 
+#[cfg(test)]
+mod archive_tests {
+    use tch::Tensor;
+
+    #[test]
+    fn npz_is_disabled_and_safetensors_still_loads() {
+        let root = std::env::temp_dir().join(format!("kronos-archive-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let archive = root.join("input.npz");
+        std::fs::write(&archive, b"PK\x05\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0").unwrap();
+        assert!(Tensor::read_npz(&archive)
+            .unwrap_err()
+            .to_string()
+            .contains("disabled"));
+        let tensor = Tensor::from_slice(&[1.0f32, 2.0]);
+        let output = root.join("output.npz");
+        assert!(Tensor::write_npz(&[("value", &tensor)], &output)
+            .unwrap_err()
+            .to_string()
+            .contains("disabled"));
+        assert_eq!(std::fs::metadata(&output).unwrap().len(), 0);
+        Tensor::write_safetensors(&[("value", &tensor)], root.join("model.safetensors")).unwrap();
+        let loaded = Tensor::read_safetensors(root.join("model.safetensors")).unwrap();
+        assert!(loaded[0].1.equal(&tensor));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
 /// Settings of `KronosTokenizer` read from its `config.json`; training-only settings are ignored.
 #[derive(Clone, Debug, Deserialize)]
 pub struct TokenizerConfig {
