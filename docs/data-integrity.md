@@ -29,3 +29,36 @@ The web UI displays canonical raw/repaired paths, distribution summaries,
 computed provenance, and explicit quality states. Receipt persistence remains
 opt-in; compatible comparison requires the same computed data and ordered
 cohort, not merely matching user labels. See [Web UI](../webui/README.md).
+
+## Information beyond a reversal baseline
+
+When a forecast mostly predicts reversals, compare its information coefficient
+(IC) with a free surrogate before interpreting raw correlation as model skill.
+Use `incremental_information_coefficient` from `kronos_ops.incremental_ic` with
+three numeric pandas Series: forecast scores, realized outcomes, and a surrogate
+such as the negative last return. Their indexes must identify the exact same
+ordered forecast origins (or unique origin/instrument pairs); missing, duplicated,
+reordered, or nonfinite observations reject rather than silently shrinking the
+cohort. Keep the instrument scope and target horizon consistent.
+
+The default Spearman method reports raw rank IC, surrogate rank IC, and IC of the
+forecast after projecting its ranks on the surrogate ranks plus an intercept.
+It correlates the residual's ranks with outcome ranks; this is not subtraction of
+the two IC values or a partial correlation that residualizes both sides. For a
+linear-value diagnostic, pass `method="pearson"`. Projection uses forecast and
+surrogate only. A pure copy of the surrogate has no residual variation and an
+undefined incremental IC (`None`), which must not be presented as positive skill.
+
+This is a descriptive diagnostic on the supplied cohort. It removes only the
+chosen linear relationship in value/rank space and does not establish causality,
+forecast calibration, or statistical significance. Predeclare the surrogate,
+report all three ICs and residual variance, and assess uncertainty with blocks
+that account for overlapping horizons. For cross-sectional ranking, evaluate
+separately per origin and aggregate the resulting IC series; do not confuse that
+with pooled time-series IC. A tradable residual signal needs its transformation
+fitted on earlier data rather than on the evaluation cohort.
+
+The diagnostic follows the orthogonalized-IC idea in
+[knowrohan/Kronos's study](https://github.com/knowrohan/Kronos/blob/1ed4c6f5397/bench/nse/PREREG.md)
+(issue #6); the implementation here is independent. Persistence remains a price
+forecast baseline, while reversal is an additional accepted baseline for IC.
