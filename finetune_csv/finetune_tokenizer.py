@@ -6,8 +6,6 @@ import random
 import numpy as np
 import torch
 import torch.nn.functional as F
-from torch.utils.data import DataLoader
-from torch.utils.data.distributed import DistributedSampler
 from time import gmtime, strftime
 import datetime
 import logging
@@ -18,7 +16,7 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 sys.path.append("../")
 from model import KronosTokenizer
 from finetune.utils.training_utils import (
-    ValidationSampler, validation_mean, masked_reconstruction_loss, accumulating_microbatches, get_model_size,
+    training_data_loaders, validation_mean, masked_reconstruction_loss, accumulating_microbatches, get_model_size,
 )
 from finetune.utils.exact_resume import ExactResume, add_recovery_arguments, apply_recovery_arguments
 try:
@@ -129,32 +127,11 @@ def create_dataloaders(config):
     )
     
     use_ddp = dist.is_available() and dist.is_initialized()
-    train_sampler = DistributedSampler(train_dataset, num_replicas=dist.get_world_size() if use_ddp else 1,
-                                       rank=dist.get_rank() if use_ddp else 0, shuffle=True, seed=config.seed, drop_last=True)
-    val_sampler = ValidationSampler(val_dataset, num_replicas=dist.get_world_size(), rank=dist.get_rank()) if use_ddp else None
-
-    train_loader = DataLoader(
-        train_dataset,
-        batch_size=config.batch_size,
-        shuffle=(train_sampler is None),
-        num_workers=config.num_workers,
-        pin_memory=True,
-        drop_last=True,
-        sampler=train_sampler,
-        generator=torch.Generator().manual_seed(config.seed),
-        persistent_workers=getattr(config, 'persistent_workers', False) and config.num_workers > 0,
-    )
-    
-    val_loader = DataLoader(
-        val_dataset,
-        batch_size=config.batch_size,
-        shuffle=False,
-        num_workers=config.num_workers,
-        pin_memory=True,
-        drop_last=False,
-        sampler=val_sampler,
-        generator=torch.Generator().manual_seed(config.seed + 1),
-        persistent_workers=getattr(config, 'persistent_workers', False) and config.num_workers > 0,
+    train_loader, val_loader, train_sampler, val_sampler = training_data_loaders(
+        train_dataset, val_dataset, batch_size=config.batch_size, seed=config.seed,
+        num_workers=config.num_workers, persistent_workers=getattr(config, 'persistent_workers', False),
+        world_size=dist.get_world_size() if use_ddp else 1,
+        rank=dist.get_rank() if use_ddp else 0, distributed_validation=use_ddp,
     )
     if len(train_loader) == 0:
         raise ValueError("Training split has no complete batch on this rank; supply more bars or explicitly reduce batch_size/window lengths")

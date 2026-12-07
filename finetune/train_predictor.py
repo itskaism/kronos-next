@@ -4,8 +4,6 @@ import time
 from time import gmtime, strftime
 import torch.distributed as dist
 import torch
-from torch.utils.data import DataLoader
-from torch.utils.data.distributed import DistributedSampler
 from torch.nn.parallel import DistributedDataParallel as DDP
 
 
@@ -22,7 +20,7 @@ from finetune.utils.training_utils import (
     set_seed,
     get_model_size,
     format_time,
-    ValidationSampler,
+    training_data_loaders,
     validation_mean,
 )
 from finetune.utils.exact_resume import ExactResume, qlib_cli_config
@@ -47,21 +45,10 @@ def create_dataloaders(config: dict, rank: int, world_size: int):
     valid_dataset = QlibDataset('val', config)
     print(f"[Rank {rank}] Train dataset size: {len(train_dataset)}, Validation dataset size: {len(valid_dataset)}")
 
-    train_sampler = DistributedSampler(train_dataset, num_replicas=world_size, rank=rank, shuffle=True,
-                                       seed=config['seed'], drop_last=True)
-    val_sampler = ValidationSampler(valid_dataset, num_replicas=world_size, rank=rank)
-
-    train_loader = DataLoader(
-        train_dataset, batch_size=config['batch_size'], sampler=train_sampler,
-        num_workers=config.get('num_workers', 2), pin_memory=True, drop_last=True,
-        generator=torch.Generator().manual_seed(config['seed']),
-        persistent_workers=config.get('persistent_workers', False) and config.get('num_workers', 2) > 0,
-    )
-    val_loader = DataLoader(
-        valid_dataset, batch_size=config['batch_size'], sampler=val_sampler,
-        num_workers=config.get('num_workers', 2), pin_memory=True, drop_last=False,
-        generator=torch.Generator().manual_seed(config['seed'] + 1),
-        persistent_workers=config.get('persistent_workers', False) and config.get('num_workers', 2) > 0,
+    train_loader, val_loader, _, _ = training_data_loaders(
+        train_dataset, valid_dataset, batch_size=config['batch_size'], seed=config['seed'],
+        num_workers=config.get('num_workers', 2), persistent_workers=config.get('persistent_workers', False),
+        world_size=world_size, rank=rank,
     )
     return train_loader, val_loader, train_dataset, valid_dataset
 
