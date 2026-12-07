@@ -31,6 +31,8 @@ repository.
 
 ### Fixed
 
+- Rust builds remove upstream `zip` and its compression dependencies through a dependency-free archive-rejecting compatibility crate; the seven advisory exceptions are removed. `serde_json` is upgraded to 1.0.157 for RUSTSEC-2026-0649/0650. Engine safetensors loading is unchanged; tch NPZ and automatic libtorch archive extraction are unsupported.
+
 - Chunked forecasting sizes requests from the history actually consumed by the predictor, capped at `max_context`. Older rows no longer reduce chunk capacity or cause false workspace/token-slot rejections. Corrected chunk partitions can change sampled paths for the same seed on long inputs.
 - Rust CLI: CSV timestamps with impossible dates (February 30 rolled into March), nonzero fractional seconds (truncated) or a nonzero UTC offset (dropped) are now rejected with an error; a file must use one clock (naive, or UTC marked `Z`/`+00:00`), UTC output keeps its `Z`, and timestamp extension checks for overflow. Files with such timestamps that ran before now fail.
 - The web UI now pins Kronos-mini, Kronos-base and Tokenizer-2k as well as the existing small/base-tokenizer pair, so advertised model loads no longer follow a moving default branch.
