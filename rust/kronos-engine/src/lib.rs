@@ -11,6 +11,7 @@ pub mod checkpoint;
 pub mod distribution;
 pub mod error;
 pub mod forecast;
+pub mod interchange;
 pub mod nn;
 pub mod predictor;
 pub mod sampling;

@@ -1,6 +1,7 @@
 //! `kronos-rs`: forecast a CSV of bars with kronos-engine, or time a repeated forecast.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -13,6 +14,7 @@ use tch::Device;
 const USAGE: &str = "\
 usage:
   kronos-rs forecast --model DIR --tokenizer DIR --data CSV [options] [--out CSV] [--paths-out CSV]
+  kronos-rs forecast-json --model DIR --tokenizer DIR --request FILE|- [--out JSON] [--device D]
   kronos-rs bench    --model DIR --tokenizer DIR --data CSV [options] [--reps 7] [--warmup 1]
 
 The CSV needs a header with a timestamp column (timestamps, timestamp, date or time) and open, high,
@@ -213,14 +215,18 @@ struct Setup {
     clock_kind: ClockKind,
 }
 
+fn device(o: &Options) -> Result<Device, String> {
+    match o.get("device", "auto".to_string())?.as_str() {
+        "auto" => Ok(Device::cuda_if_available()),
+        "cpu" => Ok(Device::Cpu),
+        "cuda" if tch::Cuda::is_available() => Ok(Device::Cuda(0)),
+        "cuda" => Err("CUDA is not available to libtorch".into()),
+        other => Err(format!("unknown device {other}")),
+    }
+}
+
 fn setup(o: &Options) -> Result<Setup, String> {
-    let device = match o.get("device", "auto".to_string())?.as_str() {
-        "auto" => Device::cuda_if_available(),
-        "cpu" => Device::Cpu,
-        "cuda" if tch::Cuda::is_available() => Device::Cuda(0),
-        "cuda" => return Err("CUDA is not available to libtorch".into()),
-        other => return Err(format!("unknown device {other}")),
-    };
+    let device = device(o)?;
     let mut engine = Engine::load(
         &PathBuf::from(o.text("model")?),
         &PathBuf::from(o.text("tokenizer")?),
@@ -442,6 +448,45 @@ fn bench(o: &Options) -> Result<(), String> {
     Ok(())
 }
 
+fn forecast_json(o: &Options) -> Result<(), String> {
+    use kronos_engine::interchange::{
+        forecast_batch, parse_request, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
+    };
+    let input: Box<dyn Read> = match o.text("request")? {
+        "-" => Box::new(std::io::stdin()),
+        path => Box::new(std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?),
+    };
+    let mut bytes = Vec::new();
+    input
+        .take(MAX_REQUEST_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    let batch = parse_request(&bytes).map_err(|e| e.to_string())?;
+    let mut engine = Engine::load(
+        &PathBuf::from(o.text("model")?),
+        &PathBuf::from(o.text("tokenizer")?),
+        device(o)?,
+    )
+    .map_err(|e| e.to_string())?;
+    engine.max_context = o.get("max-context", 512)?;
+    engine.clip = o.get("clip", 5.0)?;
+    let result = forecast_batch(&engine, &batch).map_err(|e| e.to_string())?;
+    let json = serde_json::to_vec(&result).map_err(|e| e.to_string())?;
+    if json.len() > MAX_RESPONSE_BYTES {
+        return Err("JSON response exceeds 128 MiB".into());
+    }
+    match o.values.get("out") {
+        Some(path) => std::fs::write(path, &json).map_err(|e| format!("{path}: {e}"))?,
+        None => {
+            use std::io::Write;
+            std::io::stdout()
+                .write_all(&json)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     let Some(command) = args.first() else {
         return Err("missing command".into());
@@ -449,6 +494,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let options = Options::parse(&args[1..])?;
     match command.as_str() {
         "forecast" => forecast(&options),
+        "forecast-json" => forecast_json(&options),
         "bench" => bench(&options),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");

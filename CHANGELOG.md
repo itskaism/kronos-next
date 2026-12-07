@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Rust `forecast-json` accepts bounded batches of OHLC/OHLCV/OHLCVA series and returns raw/repaired paths and the existing mean with one model load. It reuses engine validation and imputation; allocation bounds use overflow-safe arithmetic.
+
 - Rust `forecast --quantiles` exposes linearly interpolated pointwise empirical quantiles, computed on raw paths by default with an explicit repaired-path option and checked against NumPy golden paths.
 
 - CSV fine-tuning on instruments other than XAUUSD (forex, crypto, futures, equities, ETFs) through an opt-in version-2 data contract backed by `InstrumentSpec`; quote, unit, calendar, roll/adjustment and missing-channel semantics must be declared. The XAUUSD contract is unchanged.
