@@ -113,3 +113,9 @@ A new exception is a coordinated edit across all of:
 
 The verifier enforces agreement between all seven; a change to any one of them
 alone fails closed.
+
+The checkpoint-pairing reader uses one literal `getattr(model,
+"_checkpoint_pairing", None)` to read the optional local declaration. No sidecar
+value selects an attribute, function or import. Its exact source hash is reviewed
+alongside the native and strict local loader changes. Constructor identity uses
+the native classes' explicit `checkpoint_config()` API, not mixin internals.

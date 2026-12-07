@@ -6,6 +6,9 @@ import hashlib
 import inspect
 import json
 import secrets
+from pathlib import Path
+
+from kronos_ops.checkpoint_pairing import require_pair, bind_local_checkpoint_pairing
 
 from model.forecast import ForecastResult, COLUMNS
 
@@ -33,7 +36,15 @@ class _CheckpointConfigRequired:
                 f"{cls.__name__}: no usable config.json for {model_id!r} (settings not found: {', '.join(missing)}). "
                 "The checkpoint was not downloaded, the path is wrong, or it belongs to another class; "
                 "pass a directory that holds config.json and model.safetensors of this class.")
-        return super()._from_pretrained(model_id=model_id, **kwargs)
+        module = super()._from_pretrained(model_id=model_id, **kwargs)
+        if Path(model_id).is_dir():
+            bind_local_checkpoint_pairing(module, model_id,
+                                          kind="tokenizer" if cls.__name__ == "KronosTokenizer" else "model")
+        return module
+
+    def checkpoint_config(self):
+        """Return the settings used to construct this native checkpoint."""
+        return json.loads(json.dumps(self._checkpoint_config))
 
 
 class KronosTokenizer(_CheckpointConfigRequired, nn.Module, PyTorchModelHubMixin):
@@ -66,6 +77,24 @@ class KronosTokenizer(_CheckpointConfigRequired, nn.Module, PyTorchModelHubMixin
     def __init__(self, d_in, d_model, n_heads, ff_dim, n_enc_layers, n_dec_layers, ffn_dropout_p, attn_dropout_p, resid_dropout_p, s1_bits, s2_bits, beta, gamma0, gamma, zeta, group_size):
 
         super().__init__()
+        self._checkpoint_config = {
+            "d_in": d_in,
+            "d_model": d_model,
+            "n_heads": n_heads,
+            "ff_dim": ff_dim,
+            "n_enc_layers": n_enc_layers,
+            "n_dec_layers": n_dec_layers,
+            "ffn_dropout_p": ffn_dropout_p,
+            "attn_dropout_p": attn_dropout_p,
+            "resid_dropout_p": resid_dropout_p,
+            "s1_bits": s1_bits,
+            "s2_bits": s2_bits,
+            "beta": beta,
+            "gamma0": gamma0,
+            "gamma": gamma,
+            "zeta": zeta,
+            "group_size": group_size,
+        }
         self.d_in = d_in
         self.d_model = d_model
         self.n_heads = n_heads
@@ -226,6 +255,20 @@ class Kronos(_CheckpointConfigRequired, nn.Module, PyTorchModelHubMixin):
 
     def __init__(self, s1_bits, s2_bits, n_layers, d_model, n_heads, ff_dim, ffn_dropout_p, attn_dropout_p, resid_dropout_p, token_dropout_p, learn_te, timeframes=()):
         super().__init__()
+        self._checkpoint_config = {
+            "s1_bits": s1_bits,
+            "s2_bits": s2_bits,
+            "n_layers": n_layers,
+            "d_model": d_model,
+            "n_heads": n_heads,
+            "ff_dim": ff_dim,
+            "ffn_dropout_p": ffn_dropout_p,
+            "attn_dropout_p": attn_dropout_p,
+            "resid_dropout_p": resid_dropout_p,
+            "token_dropout_p": token_dropout_p,
+            "learn_te": learn_te,
+            "timeframes": [],
+        }
         self.s1_bits = s1_bits
         self.s2_bits = s2_bits
         self.n_layers = n_layers
@@ -274,6 +317,7 @@ class Kronos(_CheckpointConfigRequired, nn.Module, PyTorchModelHubMixin):
             len(TIMEFRAME_NAMES), self.d_model,
             _weight=reference.new_zeros(len(TIMEFRAME_NAMES), self.d_model))
         self.timeframes = names
+        self._checkpoint_config["timeframes"] = list(names)
         self.conditioning_identity = json.dumps(
             {"registry": dict(TIMEFRAME_IDS), "timeframes": list(names)},
             sort_keys=True, separators=(",", ":"))
@@ -707,6 +751,7 @@ def calc_time_stamps(x_timestamp):
 class KronosPredictor:
 
     def __init__(self, model, tokenizer, device=None, max_context=512, clip=5):
+        require_pair(model, tokenizer)
         self.tokenizer = tokenizer
         self.model = model
         _validate_request(1, 1, 1, 1, max_context, 1.0, 0, 1.0)

@@ -240,3 +240,24 @@ tokenizer that were not released together. Use a pair from the
 These loading failures are the largest group of upstream reports
 (shiyu-coder/Kronos issues 11, 17, 47, 62, 103, 113, 122, 123, 146, 164,
 165, 180, 195 and 240).
+
+## Exported model/tokenizer pairing
+
+Predictor training writes a `checkpoint_pairing` declaration into the existing
+`training_options.json`. It binds the **exported** model (including merged LoRA
+weights) to the frozen tokenizer's named tensors and explicit constructor settings.
+Keep that sidecar with `config.json` and `model.safetensors`.
+
+Local `from_pretrained(..., strict=True)` and `load_local_checkpoint` verify the
+loaded model state/config against the declaration. `KronosPredictor` construction
+then checks the supplied tokenizer, including same-width tokenizers with different
+weights or settings. ONNX export checks the pair before writing a bundle. These
+checks happen at loading/construction; callers must construct a new predictor if
+they replace or mutate its tokenizer. They do not add per-forecast hashes or
+change forecast metadata, validation policy, or exact-resume identities.
+
+Legacy checkpoints without a declaration remain supported. Schema 1 declarations
+bind state only; schema 2 also binds constructor config. A sidecar is an integrity
+check against the stated pair, not authentication of the publisher or a forecast
+quality claim. Loading by Hub ID does not automatically fetch this optional
+sidecar: use a local export or snapshot containing it when pairing is required.
