@@ -33,6 +33,39 @@ and persistence (or the target's stronger baseline). Deterministic likelihood
 is not evidence of forecasting improvement. No quality or speed improvement is
 claimed by introducing this option.
 
+### Run a paired ablation
+
+Start with a working CSV configuration and copy it for each arm. For example,
+compare `training.s1_conditioning: sampled` with `teacher_forced` while leaving
+the input files, split boundaries, checkpoint pair, batch size, epochs, optimizer,
+precision and decoding settings identical. Give every arm and seed its own
+`model_paths.base_save_path` and `model_paths.exp_name`; changing an objective is
+a new run, not an exact resume. Set `experiment.train_tokenizer: false` and use
+the same existing `model_paths.finetuned_tokenizer` for both predictor arms.
+
+Run each configuration through the ordinary predictor entry point:
+
+```bash
+python -m finetune_csv.finetune_base_model --config sampled-seed-7.yaml
+python -m finetune_csv.finetune_base_model --config teacher-forced-seed-7.yaml
+```
+
+Choose the seed list and training budget before comparing results. Repeat both
+arms with each `training.seed`, keeping the same complete batches and optimizer
+steps within each pair. When testing another choice, vary one option at a time:
+`predictor_precision: fp32` versus `bf16` needs native CUDA BF16, while a LoRA
+comparison can hold `adapter_rank` fixed and vary `adapter_targets`. Include a
+full-training baseline if the question is whether LoRA is competitive.
+
+Select checkpoints using the same validation rule, then forecast the same later
+held-out origins with the same horizon, sample count and seed schedule. Report
+each seed's forecast metric beside untouched pretrained weights and persistence,
+and report paired differences across seeds. Record failed or interrupted runs
+as well as successful ones. For speed comparisons, also record the hardware,
+warmup, optimizer-step latency, peak memory and total work; a smaller training
+budget is not a speedup for the same workload. Ordinary run logs or the experiment
+tracker you already use are sufficient; this workflow requires no extra ledger.
+
 ## Predictor precision
 
 `predictor_precision: fp32` remains the default. `bf16` enables CUDA autocast
