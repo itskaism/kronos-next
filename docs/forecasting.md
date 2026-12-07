@@ -222,6 +222,29 @@ For the optional ONNX backend see [ONNX inference](onnx.md); for the
 evaluation helpers in `kronos_ops` see
 [Data and evaluation integrity](data-integrity.md).
 
+### Streaming path draws
+
+`iter_forecast_chunks(predictor, df, x_timestamp, y_timestamp, pred_len,
+sample_count=1000, chunk_size=16, seed=7)` yields `ForecastChunk` descriptors.
+Their `forecast` is a normal `ForecastResult`; `index`, `sample_offset`,
+`request_seed`, `total_samples` and `chunk_size` describe its location. Stopping
+iteration stops further draws. The iterator checks the input, checkpoint,
+normalization, sampling settings and ordering between chunks.
+
+Pass that iterator to `collect_forecast_chunks` to retain all paths, or to
+`summarize_forecast_chunks(chunks, kind="raw")` for a dictionary with float64
+`mean` and population `variance` arrays `[batch, horizon, 6]`, `sample_count`,
+`timestamps` and `metadata`. Set `kind="repaired"` for OHLC-repaired values.
+The summary retains at most one chunk; it does not compute exact quantiles.
+
+`forecast_in_chunks` uses the same iterator and preallocates its final arrays
+instead of retaining every part and concatenating another copy. Its default
+output limit remains **unbounded**. Set `max_output_bytes=...` on collection or
+`forecast_in_chunks` to cap the combined raw/repaired output arrays. This cap
+excludes temporary chunks, validation allocations and device workspace. A
+single-chunk request preserves the ordinary forecast receipt. Changing chunk
+size changes derived seeds and can change sampled paths.
+
 ## 5. Example and visualization
 
 For a complete, runnable script that includes data loading, prediction, and plotting, please see [`examples/prediction_example.py`](../examples/prediction_example.py).
