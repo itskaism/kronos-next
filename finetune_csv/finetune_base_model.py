@@ -283,6 +283,8 @@ def setup_logging(exp_name: str, log_dir: str, rank: int = 0) -> logging.Logger:
 
 def create_dataloaders(config):
     if getattr(config, 'multitimeframe_manifest', None) is not None:
+        if getattr(config, 'data_sources', None) is not None:
+            raise ValueError("Pooled symbols and managed multi-timeframe training are separate modes")
         try:
             from .multitimeframe import create_unified_dataloaders
         except ImportError:
@@ -291,41 +293,10 @@ def create_dataloaders(config):
     if not dist.is_available() or not dist.is_initialized() or dist.get_rank() == 0:
         print("Creating data loaders...")
     
-    train_dataset = CustomKlineDataset(
-        data_path=config.data_path,
-        data_type='train',
-        lookback_window=config.lookback_window,
-        predict_window=config.predict_window,
-        clip=config.clip,
-        seed=config.seed,
-        train_ratio=config.train_ratio,
-        val_ratio=config.val_ratio,
-        test_ratio=config.test_ratio,
-        split_mode=getattr(config, 'split_mode', 'ratio'),
-        train_end_time=getattr(config, 'train_end_time', None),
-        val_end_time=getattr(config, 'val_end_time', None),
-        test_end_time=getattr(config, 'test_end_time', None),
-        data_contract=getattr(config, 'data_contract', None),
-    )
-    
-    val_dataset = CustomKlineDataset(
-        data_path=config.data_path,
-        data_type='val',
-        lookback_window=config.lookback_window,
-        predict_window=config.predict_window,
-        clip=config.clip,
-        seed=config.seed + 1,
-        train_ratio=config.train_ratio,
-        val_ratio=config.val_ratio,
-        test_ratio=config.test_ratio,
-        split_mode=getattr(config, 'split_mode', 'ratio'),
-        train_end_time=getattr(config, 'train_end_time', None),
-        val_end_time=getattr(config, 'val_end_time', None),
-        test_end_time=getattr(config, 'test_end_time', None),
-        data_contract=getattr(config, 'data_contract', None),
-        boundary_context=getattr(config, 'boundary_context', True),
-    )
-    
+    from finetune_csv.pooled_dataset import make_csv_dataset
+    train_dataset = make_csv_dataset(config, 'train')
+    val_dataset = make_csv_dataset(config, 'val')
+
     use_ddp = dist.is_available() and dist.is_initialized()
     train_sampler = DistributedSampler(train_dataset, num_replicas=dist.get_world_size() if use_ddp else 1,
                                        rank=dist.get_rank() if use_ddp else 0, shuffle=True, seed=config.seed, drop_last=True)
@@ -642,7 +613,7 @@ def main():
     args = parser.parse_args()
     
     config = apply_recovery_arguments(CustomFinetuneConfig(args.config), args)
-    local_weights = config.data_contract is not None
+    local_weights = config.data_contract is not None or getattr(config, "data_sources", None) is not None
     if local_weights and getattr(config, 'pre_trained_tokenizer', True):
         if not os.path.isdir(config.finetuned_tokenizer_path):
             raise FileNotFoundError(

@@ -114,7 +114,14 @@ class ExactResume:
         self.best_dir = Path(best_dir) if best_dir is not None else None
         data = []
         for dataset in datasets:
-            current = file_digest(dataset.data_path)
+            sources = getattr(dataset, 'source_files', None)
+            if sources is None:
+                current = file_digest(dataset.data_path)
+            else:
+                digests = [file_digest(path) for path, _ in sources]
+                if digests != [expected for _, expected in sources]:
+                    raise ValueError('Dataset content changed after construction')
+                current = json_digest(digests)
             if current != dataset.source_digest:
                 raise ValueError('Dataset content changed after construction')
             data.append({'source_sha256': current, 'cohort': dataset.cohort_identity, 'samples': len(dataset)})
