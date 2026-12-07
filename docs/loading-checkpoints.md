@@ -240,3 +240,43 @@ tokenizer that were not released together. Use a pair from the
 These loading failures are the largest group of upstream reports
 (shiyu-coder/Kronos issues 11, 17, 47, 62, 103, 113, 122, 123, 146, 164,
 165, 180, 195 and 240).
+
+## Optional ModelScope downloads
+
+Install the optional provider with `pip install 'kronos-next[modelscope]'`, then:
+
+```python
+from kronos_ops.modelscope_loader import load_modelscope_pair
+from kronos_next import KronosPredictor
+
+model, tokenizer = load_modelscope_pair("Kronos-small", cache_dir="./modelscope-cache")
+predictor = KronosPredictor(model, tokenizer, device="cpu", max_context=512)
+```
+
+The loader also accepts `Kronos-mini` and `Kronos-base` and selects their released
+tokenizer automatically. It downloads only `config.json` and `model.safetensors`
+from `AI-ModelScope`, then checks every byte against the pinned Hugging Face
+manifest's sizes and SHA-256 hashes. A mirror mismatch is refused before loading.
+The optional ModelScope Hub SDK is imported only in a download worker when this
+function is called; ordinary installs do not need it. The worker uses the public
+`https://modelscope.cn` endpoint anonymously, without stored login credentials.
+Cloud metadata and peer-region acceleration probes are disabled in the worker's
+environment, without changing the caller's environment. No model-card code or
+pickle checkpoint is executed.
+
+`model_revision` and `tokenizer_revision` default to ModelScope's `master`; these
+are download selectors, while the expected content hashes remain fixed. An
+updated mirror may therefore be rejected until it provides the pinned bytes.
+The function uses private temporary copies for loading and requires temporary
+disk space for the pair. It returns CPU eval-mode models; select the inference
+device through `KronosPredictor`. Mirror reachability is network-dependent; the
+hash checks do not certify the mirror publisher or forecast quality.
+
+On 2026-12-07 the Small/base-tokenizer pair was downloaded through ModelScope Hub
+SDK 0.7.3 and loaded strictly on CPU. All four config/weight files matched the
+pinned sizes and SHA-256 values. See
+[`evidence/modelscope-small-verification.json`](../evidence/modelscope-small-verification.json)
+for the source hashes, versions and command. Mini/base hash tables are checked
+against their committed manifests offline; those two pairs were not fetched in
+this live check. The SDK still follows ordinary provider/CDN redirects; disabling
+its cloud-region probes is not a guarantee about every possible redirect target.
