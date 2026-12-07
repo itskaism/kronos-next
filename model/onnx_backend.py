@@ -572,7 +572,11 @@ class OnnxKronos(_EvalAdapter):
         super().__init__(sessions, manifest, config, provider, "model")
         self.s1_vocab_size = 2 ** self.s1_bits
 
-    def decode_s1(self, pre, post, stamp=None, padding_mask=None):
+    def decode_s1(self, pre, post, stamp=None, padding_mask=None, *, output_hidden_states=False):
+        if not isinstance(output_hidden_states, bool):
+            raise ValueError("output_hidden_states must be boolean")
+        if output_hidden_states:
+            raise NotImplementedError("ONNX decode_s1 does not expose per-layer hidden states; use the PyTorch backend.")
         self._tokens(pre, post)
         self._check_ids(pre, self.s1_bits)
         self._check_ids(post, self.s2_bits)

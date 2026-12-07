@@ -222,6 +222,26 @@ For the optional ONNX backend see [ONNX inference](onnx.md); for the
 evaluation helpers in `kronos_ops` see
 [Data and evaluation integrity](data-integrity.md).
 
+### Per-layer predictor features
+
+`Kronos.decode_s1(s1_ids, s2_ids, stamp, output_hidden_states=True)` returns
+`(s1_logits, context, hidden_states)`. `hidden_states` is a tuple with one
+`[batch, length, d_model]` tensor for each transformer block, in block order,
+before the final RMSNorm. `context` is the final normalized representation;
+`s1_logits` has shape `[batch, length, 2**s1_bits]`. The tuple excludes the
+embedding input and dependency head. Tensors retain their ordinary gradient
+history; use `model.eval()` and `torch.no_grad()` for frozen feature extraction.
+The default `False` returns the original `(s1_logits, context)` pair, without
+collecting intermediate tensors or changing arithmetic. Padding and timeframe
+conditioning keep the same input contract. The ONNX backend raises
+`NotImplementedError` when hidden states are requested.
+
+This implements [issue #2](https://github.com/itskaism/kronos-next/issues/2),
+with [josephway/Kronos](https://github.com/josephway/Kronos/commit/3438a2a37be5)
+as the API reference. Downstream statistical heads can use existing libraries
+such as scikit-learn; this option does not fit a probe or establish predictive
+quality.
+
 ## 5. Example and visualization
 
 For a complete, runnable script that includes data loading, prediction, and plotting, please see [`examples/prediction_example.py`](../examples/prediction_example.py).

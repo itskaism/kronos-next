@@ -361,7 +361,7 @@ class Kronos(_CheckpointConfigRequired, nn.Module, PyTorchModelHubMixin):
         s2_logits = self.head.cond_forward(x2)
         return s1_logits, s2_logits
 
-    def decode_s1(self, s1_ids, s2_ids, stamp=None, padding_mask=None):
+    def decode_s1(self, s1_ids, s2_ids, stamp=None, padding_mask=None, *, output_hidden_states=False):
         """
         Decodes only the s1 tokens.
 
@@ -375,21 +375,31 @@ class Kronos(_CheckpointConfigRequired, nn.Module, PyTorchModelHubMixin):
                 with canonical timeframe ID last for a conditioned model.
             padding_mask (torch.Tensor, optional): Mask for padding tokens. Shape: [batch_size, seq_len]. Defaults to None.
 
+            output_hidden_states (bool): Return each transformer block output before the final
+                RMSNorm as a third tuple element. Off by default.
+
         Returns:
             Tuple[torch.Tensor, torch.Tensor]:
                 - s1 logits: Logits for s1 token predictions. Shape: [batch_size, seq_len, s1_vocab_size]
                 - context: Context representation from the Transformer. Shape: [batch_size, seq_len, d_model]
         """
+        if not isinstance(output_hidden_states, bool):
+            raise ValueError("output_hidden_states must be boolean")
+        hidden_states = [] if output_hidden_states else None
         x = self.embedding([s1_ids, s2_ids])
         x = self._add_temporal_embedding(x, stamp)
         x = self.token_drop(x)
 
         for layer in self.transformer:
             x = layer(x, key_padding_mask=padding_mask)
+            if output_hidden_states:
+                hidden_states.append(x)
 
         x = self.norm(x)
 
         s1_logits = self.head(x)
+        if output_hidden_states:
+            return s1_logits, x, tuple(hidden_states)
         return s1_logits, x
 
     def decode_s2(self, context, s1_ids, padding_mask=None):
