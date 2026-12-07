@@ -222,6 +222,26 @@ For the optional ONNX backend see [ONNX inference](onnx.md); for the
 evaluation helpers in `kronos_ops` see
 [Data and evaluation integrity](data-integrity.md).
 
+### Measuring ordinary forecast stages
+
+`python scripts/bench_forecast.py --device cpu --threads 1 --context 400
+--horizon 60 --samples 10 --cache on --repeats 7 --profile --json` measures
+the ordinary `KronosPredictor.forecast_batch` path. Specify local checkpoint
+directories with `--model` and `--tokenizer` for offline use. `--random-init`
+is an architecture-only smoke measurement, not trained-checkpoint evidence.
+
+The report keeps every uninstrumented latency sample, median/p95 and repeat
+count, model-loading setup time, checkpoint identities, source revision,
+hardware/framework details and process/device memory scope. `--profile` adds
+one separate synchronized diagnostic request: `tokenize`, first trunk
+`prefill`, later trunk `decode`, `detokenize`, plus separate dependency-head,
+sampling, hashing and candle-repair costs. `other_s` includes validation,
+normalization, allocation, transfer and harness overhead; stage timings are
+not mixed into the ordinary latency samples. CUDA synchronizes at stage
+boundaries, so instrumentation changes scheduling. `--trace path.json` writes
+a torch profiler trace for this additional request. Run the profiling harness
+serially: temporary instrumentation is process-local.
+
 ## 5. Example and visualization
 
 For a complete, runnable script that includes data loading, prediction, and plotting, please see [`examples/prediction_example.py`](../examples/prediction_example.py).
