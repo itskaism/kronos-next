@@ -222,6 +222,64 @@ For the optional ONNX backend see [ONNX inference](onnx.md); for the
 evaluation helpers in `kronos_ops` see
 [Data and evaluation integrity](data-integrity.md).
 
+### Repeated draws from one prepared input
+
+`prepared = predictor.prepare(df, x_timestamp, y_timestamp, pred_len,
+use_cache=True)` snapshots the validated input, normalization, timestamps and
+tokenizer encoding. `predictor.prepare_batch` accepts the ordinary batch input
+lists. Each `prepared.forecast(sample_count=..., seed=..., T=..., top_k=...,
+top_p=...)` owns new output/generation buffers. `use_cache=True` also retains
+one initial transformer/dependency prefill and copies only initialized prefix
+rows for each draw. With caching off, the input and encoding are reused while
+the ordinary uncached transformer route stays intact. Original input frames,
+timestamps and returned arrays may be changed without changing the snapshot.
+
+The context references the caller's original predictor; **keep its weights and
+constructor configuration fixed** until the context is closed. Do not train,
+mutate, or concurrently use its modules during preparation/draws. Ordinary
+parameter updates, parameter replacement, dtype/device moves and predictor
+context/clip/timeframe changes are checked and require a new preparation.
+Arbitrary private edits, including `.data` writes, remain outside this fixed
+state contract, as with `pin_checkpoint_identity()`. No weights are deep-copied
+and no process-wide lock registry is added. Eval modes are temporary and each
+submodule's original mode is restored. Draw workspace checks include retained
+prepared tensor storage once, including full prefill capacities, before forking
+new generation buffers. Use `with predictor.prepare(...) as
+prepared:` or `prepared.close()` to release cached tensors. ONNX is explicitly
+unsupported. New history, timestamps, horizon, timeframe or normalization
+settings require a new context.
+
+Checkpoint hashing and preparation are one-time setup costs. Compare with an
+ordinary predictor using `pin_checkpoint_identity()` as well as the unpinned
+API, so an encoding/prefill measurement does not attribute all hashing savings
+to preparation. `scripts/bench_prepared_forecast.py` records full CPU draw
+samples, setup separately, current weight hashes and exact raw-path/receipt
+fingerprints against a specified source checkout. Its parity workloads include
+short, sliding and truncated histories; actual checkpoint timing evidence is
+recorded with every sample rather than generalized to GPUs or forecast quality.
+
+A local CPU run on pinned Kronos-small/Tokenizer-base used 400 history rows,
+16 forecast steps, four paths, one thread, one warmup and five timed draws
+(PyTorch 2.13.0, Intel Xeon Platinum 8573C). Median draw latency in seconds:
+
+| Mode | Cache off | Cache on | One-time setup, off / on |
+|---|---:|---:|---:|
+| Main ordinary | 17.080 | 1.054 | 0 / 0 |
+| Revised ordinary | 15.755 | 0.849 | 0 / 0 |
+| Main with identity pinned | 17.156 | 0.880 | 0.108 / 0.113 |
+| Revised prepared input | 15.303 | 0.541 | 0.179 / 0.460 |
+
+Both revised modes were rerun after the retained-storage budget fix.
+These were sequential runs on a shared host while other CPU tests/builds ran.
+The broad overlapping cache-off ranges prevent a causal speed claim; all raw
+samples and loading/setup times are in
+[`evidence/benchmarks/prepared-cpu.json`](../evidence/benchmarks/prepared-cpu.json).
+For each cache mode, raw path bytes and complete serialized receipts matched
+`main` for the measured request and six short/sliding/truncated-history cases:
+42 comparisons across the three candidate modes. This establishes observed
+parity on those inputs, not universal cache bit identity or forecast quality.
+The evidence contains the exact command matrix and source/weight identities.
+
 ## 5. Example and visualization
 
 For a complete, runnable script that includes data loading, prediction, and plotting, please see [`examples/prediction_example.py`](../examples/prediction_example.py).
