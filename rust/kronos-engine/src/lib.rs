@@ -8,6 +8,7 @@
 
 pub mod calendar;
 pub mod checkpoint;
+pub mod distribution;
 pub mod error;
 pub mod forecast;
 pub mod nn;
@@ -18,6 +19,7 @@ pub mod tokenizer;
 #[cfg(test)]
 mod test_support;
 
+pub use distribution::QuantileForecast;
 pub use error::{Error, Result};
 pub use forecast::{Engine, ForecastOutput, ForecastRequest, Normalization, Series};
 pub use predictor::{Kronos, KvCache};

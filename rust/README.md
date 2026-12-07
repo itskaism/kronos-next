@@ -63,7 +63,7 @@ kernel tool at an early stage.
 | Several series per request (`forecast_batch`, `predict_batch`) | One series with any number of paths. |
 | Timeframe-conditioned checkpoints (`timeframes` in `config.json`) | Refused at load. |
 | `torch.multinomial` with a seeded torch generator | Replaced by an inverse-CDF draw fed by SplitMix64 uniforms. The same seed gives other paths than Python; the distribution is the same (see Parity). |
-| `ForecastResult`: quantiles, per-path statistics, checks, metadata and provenance hashes | Only raw paths, repaired paths, the mean over paths, the sampled token ids and the normalisation statistics. |
+| `ForecastResult`: quantiles, per-path statistics, checks, metadata and provenance hashes | Raw/repaired paths, mean and pointwise empirical quantiles are available; checks, full statistics and provenance are not ported. |
 | Chunked path generation (`kronos_ops/forecast_chunks.py`) | Not ported. |
 | ONNX backend | Not ported; this engine runs libtorch only. |
 | pandas inputs with timezones | The engine takes wall-clock seconds. The CLI accepts consistently naive or UTC whole-second timestamps; other offsets and mixed clocks are rejected. |
@@ -373,3 +373,18 @@ and 35, caused by other work.
 On the GPU it changes nothing beyond the spread. On the CPU it shortened the cached forecast in every
 round but one, whose spread (1.9 to 11.9 s) came from the load; the fastest forecasts took 0.68 (8
 bars) and 0.46 (60 bars) of the time without it.
+
+## Empirical quantiles
+
+`kronos-rs forecast --model MODEL --tokenizer TOKENIZER --data bars.csv --samples 100
+--quantiles 0.1,0.5,0.9 --out quantiles.csv` emits `quantile,timestamps,open,high,low,
+close,volume,amount`, one row per requested level and forecast timestamp. Without
+`--quantiles`, output remains the repaired-path mean. Quantiles use **raw paths**
+by default, as Python's `ForecastResult.quantile_frame`; add `--quantiles-repaired`
+to select repaired paths. The path file from `--paths-out` remains raw.
+
+`ForecastOutput::quantiles(levels, repaired)` provides the same summaries in the
+library. Levels must contain 1 to 32 finite numbers in [0,1]; supplied order is
+preserved. Linear interpolation is checked against `numpy.quantile` on every
+pinned forecast golden, including sampled paths and endpoints. Pointwise sample
+quantiles are not calibrated coverage guarantees or simultaneous path intervals.

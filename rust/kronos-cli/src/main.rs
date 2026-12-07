@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use kronos_engine::calendar::{civil_from_days, parse_timestamp, ClockKind};
 use kronos_engine::forecast::COLUMNS;
-use kronos_engine::{Engine, ForecastRequest, SamplingParams, Series, SplitMix64};
+use kronos_engine::{Engine, ForecastOutput, ForecastRequest, SamplingParams, Series, SplitMix64};
 use tch::Device;
 
 const USAGE: &str = "\
@@ -31,10 +31,12 @@ options:
   --max-context N    (default 512)
   --step-seconds S   spacing of forecast timestamps beyond the file (default: last spacing)
   --device D         auto, cpu or cuda (default auto)
-  --use-cache        append-only KV cache until the window slides (default off, as in Python)";
+  --use-cache        append-only KV cache until the window slides (default off, as in Python)
+  --quantiles Q,...  output pointwise raw-path quantiles instead of the repaired-path mean
+  --quantiles-repaired  compute quantiles on repaired paths (requires --quantiles)";
 
 /// Options without a value.
-const SWITCHES: [&str; 1] = ["use-cache"];
+const SWITCHES: [&str; 2] = ["use-cache", "quantiles-repaired"];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -285,25 +287,86 @@ fn setup(o: &Options) -> Result<Setup, String> {
     })
 }
 
+fn quantile_levels(o: &Options) -> Result<Option<Vec<f64>>, String> {
+    match o.values.get("quantiles") {
+        None if o.values.contains_key("quantiles-repaired") => {
+            Err("--quantiles-repaired requires --quantiles".into())
+        }
+        None => Ok(None),
+        Some(text) => {
+            let levels: Vec<f64> = text
+                .split(',')
+                .map(|level| {
+                    level.trim().parse().map_err(|_| {
+                        "--quantiles needs comma-separated numbers in [0, 1]".to_string()
+                    })
+                })
+                .collect::<Result<_, _>>()?;
+            if levels.is_empty()
+                || levels.len() > 32
+                || levels
+                    .iter()
+                    .any(|q| !q.is_finite() || !(0.0..=1.0).contains(q))
+            {
+                return Err("--quantiles needs 1..=32 finite numbers in [0, 1]".into());
+            }
+            Ok(Some(levels))
+        }
+    }
+}
+
+fn forecast_csv(
+    output: &ForecastOutput,
+    times: &[i64],
+    clock: ClockKind,
+    levels: Option<&[f64]>,
+    repaired: bool,
+) -> Result<String, String> {
+    if let Some(levels) = levels {
+        let mut csv = format!("quantile,timestamps,{}\n", COLUMNS.join(","));
+        for quantile in output
+            .quantiles(levels, repaired)
+            .map_err(|e| e.to_string())?
+        {
+            for (row, &time) in quantile.values.iter().zip(times) {
+                let cells: Vec<_> = row.iter().map(f64::to_string).collect();
+                csv.push_str(&format!(
+                    "{},{},{}\n",
+                    quantile.level,
+                    format_wall(time, clock),
+                    cells.join(",")
+                ));
+            }
+        }
+        Ok(csv)
+    } else {
+        let mut csv = format!("timestamps,{}\n", COLUMNS.join(","));
+        for (row, &time) in output.mean().chunks_exact(6).zip(times) {
+            let cells: Vec<_> = row.iter().map(f32::to_string).collect();
+            csv.push_str(&format!(
+                "{},{}\n",
+                format_wall(time, clock),
+                cells.join(",")
+            ));
+        }
+        Ok(csv)
+    }
+}
+
 fn forecast(o: &Options) -> Result<(), String> {
+    let levels = quantile_levels(o)?;
     let s = setup(o)?;
     let output = s
         .engine
         .forecast(&s.series, &s.request, &mut SplitMix64::new(s.seed))
         .map_err(|e| e.to_string())?;
-    let mut csv = format!("timestamps,{}\n", COLUMNS.join(","));
-    for (row, &t) in output
-        .mean()
-        .chunks_exact(6)
-        .zip(&s.request.future_wall_seconds)
-    {
-        let cells: Vec<String> = row.iter().map(f32::to_string).collect();
-        csv.push_str(&format!(
-            "{},{}\n",
-            format_wall(t, s.clock_kind),
-            cells.join(",")
-        ));
-    }
+    let csv = forecast_csv(
+        &output,
+        &s.request.future_wall_seconds,
+        s.clock_kind,
+        levels.as_deref(),
+        o.get("quantiles-repaired", false)?,
+    )?;
     match o.values.get("out") {
         Some(path) => std::fs::write(path, &csv).map_err(|e| format!("{path}: {e}"))?,
         None => print!("{csv}"),
@@ -398,6 +461,40 @@ fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quantile_flags_validate_before_model_loading() {
+        for value in ["", "NaN", "inf", "-0.1", "1.1", "0.1,,0.9"] {
+            let o = Options::parse(&["--quantiles".into(), value.into()]).unwrap();
+            assert!(quantile_levels(&o).is_err());
+        }
+        let o = Options::parse(&["--quantiles-repaired".into()]).unwrap();
+        assert!(quantile_levels(&o).is_err());
+    }
+
+    #[test]
+    fn quantile_csv_defaults_to_raw_and_keeps_mean_output() {
+        let out = ForecastOutput {
+            sample_count: 2,
+            pred_len: 1,
+            raw: vec![0.0; 12],
+            repaired: vec![2.0; 12],
+            s1_tokens: vec![],
+            s2_tokens: vec![],
+            normalization: kronos_engine::Normalization {
+                mean: [0.0; 6],
+                std: [1.0; 6],
+            },
+        };
+        let raw = forecast_csv(&out, &[0], ClockKind::Utc, Some(&[0.1, 0.9]), false).unwrap();
+        assert!(raw.starts_with("quantile,timestamps,open,high,low,close,volume,amount\n"));
+        assert!(raw.contains("0.1,1970-01-01 00:00:00Z,0,0,0,0,0,0\n"));
+        let repaired = forecast_csv(&out, &[0], ClockKind::Naive, Some(&[0.5]), true).unwrap();
+        assert!(repaired.contains("0.5,1970-01-01 00:00:00,2,2,2,2,2,2\n"));
+        let mean = forecast_csv(&out, &[0], ClockKind::Naive, None, false).unwrap();
+        assert!(!mean.contains("quantile"));
+        assert!(mean.contains("1970-01-01 00:00:00,2,2,2,2,2,2\n"));
+    }
 
     #[test]
     fn csv_requires_one_clock_kind_and_preserves_utc_output() {
