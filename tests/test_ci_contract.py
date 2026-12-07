@@ -76,7 +76,6 @@ def test_locked_and_lowest_jobs_cover_the_supported_python_range():
     versions = {"3.11", "3.12", "3.13"}
     for name in ("offline-tests", "package-smoke", "dependency-audit", "lowest-dependencies"):
         assert set(jobs[name]["strategy"]["matrix"]["python-version"]) == versions
-    assert set(jobs["checkpoint-regression"]["strategy"]["matrix"]["python-version"]) == {"3.11", "3.13"}
     minimums = " ".join(_commands(jobs["lowest-dependencies"]).split())
     assert "uv pip compile pyproject.toml --all-extras" in minimums
     assert "--resolution lowest-direct --generate-hashes" in minimums
@@ -84,6 +83,20 @@ def test_locked_and_lowest_jobs_cover_the_supported_python_range():
     assert "pip-audit" in minimums and "--strict" in minimums
     assert 'pytest -m "not checkpoint and not package" --disable-socket' in minimums
     assert "scripts/run_network_isolated.py" in minimums
+
+
+def test_checkpoint_matrix_preserves_the_required_check_context():
+    job = _workflow()["jobs"]["checkpoint-regression"]
+    assert job["name"] == "${{ matrix.check-name }}"
+    matrix = job["strategy"]["matrix"]
+    assert set(matrix) == {"include"}
+    assert len(matrix["include"]) == 2
+    # The main ruleset requires this exact existing context. Adding a Python
+    # version must not replace it, and the additional checkpoint gate must stay.
+    assert {(row["python-version"], row["check-name"]) for row in matrix["include"]} == {
+        ("3.11", "checkpoint regression / pinned revisions"),
+        ("3.13", "checkpoint regression / Python 3.13"),
+    }
 
 
 def test_offline_suite_runs_on_xdist_workers_and_gates_stay_serial() -> None:
