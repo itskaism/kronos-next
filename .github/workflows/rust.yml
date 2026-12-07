@@ -58,6 +58,9 @@ jobs:
       - name: Check formatting
         working-directory: rust
         run: cargo fmt --check
+      - name: Verify archive dependency removal
+        working-directory: rust
+        run: python3 verify_dependencies.py
       - name: Audit Cargo.lock against the RustSec advisories
         working-directory: rust
         env:
