@@ -4,7 +4,7 @@
 //! every function here names the Python function it reproduces, and the parity tests in
 //! `tests/parity.rs` compare both on the released checkpoints.
 //!
-//! Scope of this increment: one series, eval mode, optional KV cache, no timeframe conditioning.
+//! Scope of this increment: one series, eval mode, optional KV cache and explicit timeframe conditioning.
 
 pub mod calendar;
 pub mod checkpoint;
@@ -19,7 +19,9 @@ pub mod tokenizer;
 mod test_support;
 
 pub use error::{Error, Result};
-pub use forecast::{Engine, ForecastOutput, ForecastRequest, Normalization, Series};
+pub use forecast::{
+    Engine, ForecastOutput, ForecastRequest, InferenceOptions, Normalization, Series,
+};
 pub use predictor::{Kronos, KvCache};
 pub use sampling::{FixedUniforms, SamplingParams, SplitMix64, UniformSource};
 pub use tokenizer::KronosTokenizer;

@@ -66,6 +66,12 @@ pub struct ForecastRequest {
     pub use_cache: bool,
 }
 
+/// Explicit semantic conditioning; cache behavior remains in `ForecastRequest::use_cache`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct InferenceOptions<'a> {
+    pub timeframe: Option<&'a str>,
+}
+
 /// Normalisation statistics: float32 mean and population std per column.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Normalization {
@@ -166,13 +172,14 @@ pub fn repair(values: &[f32]) -> Vec<f32> {
     out
 }
 
-fn stamps(wall_seconds: &[i64], device: Device) -> Tensor {
+fn stamps(wall_seconds: &[i64], device: Device, timeframe: Option<i64>) -> Tensor {
     let flat: Vec<i64> = wall_seconds
         .iter()
-        .flat_map(|&s| calendar::stamp(s))
+        .flat_map(|&s| calendar::stamp(s).into_iter().chain(timeframe))
         .collect();
+    let width = if timeframe.is_some() { 6 } else { 5 };
     Tensor::from_slice(&flat)
-        .view([1, wall_seconds.len() as i64, 5])
+        .view([1, wall_seconds.len() as i64, width])
         .to_device(device)
 }
 
@@ -255,6 +262,18 @@ impl Engine {
         req: &ForecastRequest,
         uniforms: &mut dyn UniformSource,
     ) -> Result<ForecastOutput> {
+        self.forecast_with_options(series, req, uniforms, InferenceOptions::default())
+    }
+
+    /// Forecast with an explicit supported timeframe for a conditioned checkpoint.
+    pub fn forecast_with_options(
+        &self,
+        series: &Series,
+        req: &ForecastRequest,
+        uniforms: &mut dyn UniformSource,
+        options: InferenceOptions<'_>,
+    ) -> Result<ForecastOutput> {
+        let timeframe = self.model.timeframe_id(options.timeframe)?;
         let history = self.validate(series, req)?;
         // Rows older than the last max_context are never consumed.
         let start = series.values.len() - history as usize;
@@ -275,9 +294,10 @@ impl Engine {
         let x_norm = Tensor::from_slice(&normalize(&x, &stats, self.clip))
             .view([1, history, 6])
             .to_device(device);
-        let x_stamp = stamps(&series.wall_seconds[start..], device);
-        let y_stamp = stamps(&req.future_wall_seconds, device);
-        let generated = self.generate(&x_norm, &x_stamp, &y_stamp, req, uniforms)?;
+        let x_stamp = stamps(&series.wall_seconds[start..], device, timeframe);
+        let y_stamp = stamps(&req.future_wall_seconds, device, timeframe);
+        let generated =
+            self.generate_with_options(&x_norm, &x_stamp, &y_stamp, req, uniforms, options)?;
 
         let paths = to_f32_vec(&generated.paths);
         let raw: Vec<f32> = paths
@@ -310,7 +330,69 @@ impl Engine {
         req: &ForecastRequest,
         uniforms: &mut dyn UniformSource,
     ) -> Result<Generated> {
+        self.generate_with_options(
+            x_norm,
+            x_stamp,
+            y_stamp,
+            req,
+            uniforms,
+            InferenceOptions::default(),
+        )
+    }
+
+    /// Normalized-input inference with explicit conditioning. History/future canonical IDs must
+    /// match the requested name. `req.use_cache` remains the only cache switch.
+    pub fn generate_with_options(
+        &self,
+        x_norm: &Tensor,
+        x_stamp: &Tensor,
+        y_stamp: &Tensor,
+        req: &ForecastRequest,
+        uniforms: &mut dyn UniformSource,
+        options: InferenceOptions<'_>,
+    ) -> Result<Generated> {
         let _guard = tch::no_grad_guard();
+        let timeframe = self.model.timeframe_id(options.timeframe)?;
+        req.sampling.validate()?;
+        let size = x_norm.size();
+        if size.len() != 3
+            || size[0] != 1
+            || size[1] <= 0
+            || size[2] != 6
+            || req.pred_len <= 0
+            || req.sample_count <= 0
+            || self.max_context <= 0
+        {
+            return request(
+                "expected one nonempty normalized series [1,L,6] and positive request sizes",
+            );
+        }
+        let width = if timeframe.is_some() { 6 } else { 5 };
+        if x_stamp.size() != [1, size[1], width] || y_stamp.size() != [1, req.pred_len, width] {
+            return request(format!(
+                "expected history/future stamps [1,L,{width}] and [1,H,{width}]"
+            ));
+        }
+        if x_norm.kind() != Kind::Float
+            || x_stamp.kind() != Kind::Int64
+            || y_stamp.kind() != Kind::Int64
+            || x_norm.device() != self.device()
+            || x_stamp.device() != self.device()
+            || y_stamp.device() != self.device()
+        {
+            return request(
+                "normalized values must be float32 and stamps int64 on the model device",
+            );
+        }
+        if let Some(id) = timeframe {
+            if x_stamp.select(2, 5).eq(id).all().int64_value(&[]) != 1
+                || y_stamp.select(2, 5).eq(id).all().int64_value(&[]) != 1
+            {
+                return request(
+                    "context and forecast timeframe stamps must match the requested identity",
+                );
+            }
+        }
         let n = req.sample_count;
         let horizon = req.pred_len;
         let history = x_norm.size()[1];
@@ -330,11 +412,7 @@ impl Engine {
             .narrow(1, 0, history)
             .copy_(&post.repeat_interleave_self_int(n, 0, None));
         let stamps = Tensor::cat(&[x_stamp, y_stamp], 1).repeat_interleave_self_int(n, 0, None);
-        self.model.check_inputs(
-            &full_pre.narrow(1, 0, history),
-            &full_post.narrow(1, 0, history),
-            &stamps.narrow(1, 0, history),
-        )?;
+        self.model.check_inputs(&full_pre, &full_post, &stamps)?;
 
         // Uniforms in the order of the Python loop: per step, one per path for s1, then for s2.
         let u = uniform_tensor(uniforms, &[horizon, 2, n], device)?;
@@ -441,6 +519,83 @@ pub struct Generated {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conditioned_generation_matches_cache_and_rejects_changed_future_identity() {
+        let engine = crate::test_support::tiny_engine_with_timeframes(&["H1", "M5"], None).unwrap();
+        let x = Tensor::arange(30, (Kind::Float, Device::Cpu)).view([1, 5, 6]) / 10.0;
+        let history_wall: Vec<i64> = (0..5).map(|i| 1_700_000_000 + i * 60).collect();
+        let future_wall: Vec<i64> = (5..14).map(|i| 1_700_000_000 + i * 60).collect();
+        let req = ForecastRequest {
+            pred_len: 9,
+            use_cache: true,
+            sample_count: 3,
+            sampling: SamplingParams {
+                temperature: 1.0,
+                top_k: 0,
+                top_p: 0.9,
+            },
+            future_wall_seconds: future_wall.clone(),
+        };
+        for (name, id) in [("H1", 4), ("M5", 1)] {
+            let history = stamps(&history_wall, Device::Cpu, Some(id));
+            let future = stamps(&future_wall, Device::Cpu, Some(id));
+            let run = |cached| {
+                let mut req = req.clone();
+                req.use_cache = cached;
+                engine
+                    .generate_with_options(
+                        &x,
+                        &history,
+                        &future,
+                        &req,
+                        &mut crate::SplitMix64::new(77),
+                        InferenceOptions {
+                            timeframe: Some(name),
+                        },
+                    )
+                    .unwrap()
+            };
+            let oracle = run(false);
+            let cached = run(true);
+            assert!(oracle.s1.equal(&cached.s1));
+            assert!(oracle.s2.equal(&cached.s2));
+            assert!(oracle.paths.equal(&cached.paths));
+            let _ = future
+                .narrow(1, 4, 1)
+                .narrow(2, 5, 1)
+                .fill_(if id == 4 { 1 } else { 4 });
+            let failed = engine.generate_with_options(
+                &x,
+                &history,
+                &future,
+                &req,
+                &mut crate::SplitMix64::new(77),
+                InferenceOptions {
+                    timeframe: Some(name),
+                },
+            );
+            assert!(failed.is_err());
+        }
+        let series = Series {
+            wall_seconds: history_wall,
+            values: vec![[1.0; 6]; 5],
+        };
+        assert!(engine
+            .forecast(&series, &req, &mut crate::SplitMix64::new(7))
+            .is_err());
+        let output = engine
+            .forecast_with_options(
+                &series,
+                &req,
+                &mut crate::SplitMix64::new(7),
+                InferenceOptions {
+                    timeframe: Some("H1"),
+                },
+            )
+            .unwrap();
+        assert_eq!(output.raw.len(), 3 * 9 * 6);
+    }
 
     #[test]
     fn dependency_cached_forecasts_match_oracle_for_shared_prefill_and_slides() {

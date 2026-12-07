@@ -61,7 +61,7 @@ kernel tool at an early stage.
 | Python feature | State in Rust |
 |---|---|
 | Several series per request (`forecast_batch`, `predict_batch`) | One series with any number of paths. |
-| Timeframe-conditioned checkpoints (`timeframes` in `config.json`) | Refused at load. |
+| Timeframe-conditioned checkpoints (`timeframes` in `config.json`) | Supported through explicit `--timeframe` / `InferenceOptions`; numerical fixtures are synthetic, not evidence of forecast quality. |
 | `torch.multinomial` with a seeded torch generator | Replaced by an inverse-CDF draw fed by SplitMix64 uniforms. The same seed gives other paths than Python; the distribution is the same (see Parity). |
 | `ForecastResult`: quantiles, per-path statistics, checks, metadata and provenance hashes | Only raw paths, repaired paths, the mean over paths, the sampled token ids and the normalisation statistics. |
 | Chunked path generation (`kronos_ops/forecast_chunks.py`) | Not ported. |
@@ -376,3 +376,38 @@ and 35, caused by other work.
 On the GPU it changes nothing beyond the spread. On the CPU it shortened the cached forecast in every
 round but one, whose spread (1.9 to 11.9 s) came from the load; the fastest forecasts took 0.68 (8
 bars) and 0.46 (60 bars) of the time without it.
+
+## Explicit timeframe conditioning
+
+Conditioned checkpoints declare `timeframes` in `config.json`. Pass an exact
+supported name with `kronos-rs forecast ... --timeframe H1` or `bench ...
+--timeframe H1`. The library uses `Engine::forecast_with_options` and
+`InferenceOptions { timeframe: Some("H1") }`. Legacy checkpoints keep
+`Engine::forecast` and reject timeframe arguments. A conditioned checkpoint
+requires a supported name; the engine does not infer identity from candle spacing.
+
+Canonical IDs are fixed (`M1,M5,M15,M30,H1,H4,D1,W1,MN1`), independently of the
+checkpoint's selected ordering. Embedding shape, stamp identities and cache
+identity are validated. A cache cannot switch identity after prefill.
+
+The synthetic conditioned fixture covers H1/M5 components and both greedy and
+sampled forecasts, with cache on/off across a context slide. Recorded uniforms
+replay sampled draws through the same inverse-CDF scheme used by the pinned
+parity suite. These tests establish numerical compatibility, not trained quality.
+Fixtures and native tests run on each requested available device.
+
+For **required CUDA evidence**, use a CUDA-enabled Python torch and native
+libtorch, then run (from the repository root):
+
+```bash
+HF_HUB_OFFLINE=1 .venv/bin/python rust/parity/make_goldens.py \
+  --out /tmp/kronos-cuda-goldens --devices cpu,cuda --require-cuda
+cd rust
+KRONOS_GOLDEN_DIR=/tmp/kronos-cuda-goldens KRONOS_REQUIRE_CUDA=1 \
+  cargo test --release --locked --test parity -- --nocapture
+```
+
+Both commands fail if required CUDA coverage is unavailable; ordinary CPU CI
+continues to run the CPU conditioned cases. CUDA parameterization alone is not
+proof of a CUDA execution: retain the native output and device/version metadata
+when reporting a GPU result. This revision was developed on a CPU-only host.

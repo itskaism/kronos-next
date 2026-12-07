@@ -1,5 +1,5 @@
 //! The `Kronos` predictor in eval mode: `decode_s1`, `decode_s1_last`, `decode_s1_cached` and
-//! `decode_s2` (`model/kronos.py`), without timeframe conditioning.
+//! `decode_s2` (`model/kronos.py`), including explicit timeframe conditioning.
 
 use std::path::Path;
 
@@ -14,6 +14,9 @@ use crate::nn::{
 
 /// Heads of `DependencyAwareLayer`: the model builds it with its default of 4, not with `n_heads`.
 const DEPENDENCY_HEADS: i64 = 4;
+
+/// Stable identities of `model/timeframes.py`; checkpoint subsets never renumber these rows.
+pub const TIMEFRAME_NAMES: [&str; 9] = ["M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1"];
 
 /// Calendar embedding tables, in the column order of `calc_time_stamps`.
 const CALENDAR: [(&str, i64); 5] = [
@@ -34,6 +37,7 @@ pub struct KvCache {
     length: i64,
     capacity: i64,
     dependency: Option<CrossCache>,
+    timeframe_ids: Option<Tensor>,
 }
 
 /// Read-only table handles survive cache disposal at a slide, without retaining K/V buffers.
@@ -56,6 +60,9 @@ impl KvCache {
         if let Some(dependency) = &mut self.dependency {
             dependency.repeat_interleave(n);
         }
+        if let Some(ids) = &mut self.timeframe_ids {
+            *ids = ids.repeat_interleave_self_int(n, 0, None);
+        }
     }
 }
 
@@ -65,6 +72,7 @@ pub struct Kronos {
     emb_s2: Embedding,
     fusion_proj: Linear,
     time_emb: Vec<Embedding>,
+    timeframe_embedding: Option<Embedding>,
     transformer: BlockStack,
     norm: RmsNorm,
     dep_attn: CrossAttention,
@@ -78,10 +86,17 @@ impl Kronos {
     /// Loads `config.json` and `model.safetensors` from `dir` strictly onto `device`.
     pub fn load(dir: &Path, device: Device) -> Result<Self> {
         let c: PredictorConfig = read_config(dir)?;
-        if !c.timeframes.is_empty() {
+        if c.timeframes
+            .iter()
+            .any(|name| !TIMEFRAME_NAMES.contains(&name.as_str()))
+            || c.timeframes
+                .iter()
+                .enumerate()
+                .any(|(i, name)| c.timeframes[..i].contains(name))
+        {
             return Err(Error::Checkpoint {
                 path: dir.to_path_buf(),
-                message: "timeframe-conditioned checkpoints are not supported yet".into(),
+                message: "timeframes must be unique canonical names from M1 through MN1".into(),
             });
         }
         let mut w = Weights::open(dir, device)?;
@@ -103,6 +118,16 @@ impl Kronos {
             emb_s2: Embedding::load(&mut w, "embedding.emb_s2.weight", vocab_s2, d)?,
             fusion_proj: Linear::load(&mut w, "embedding.fusion_proj", 2 * d, d, true)?,
             time_emb,
+            timeframe_embedding: if c.timeframes.is_empty() {
+                None
+            } else {
+                Some(Embedding::load(
+                    &mut w,
+                    "timeframe_embedding.weight",
+                    TIMEFRAME_NAMES.len() as i64,
+                    d,
+                )?)
+            },
             transformer: BlockStack::load(
                 &mut w,
                 "transformer",
@@ -128,6 +153,33 @@ impl Kronos {
         self.device
     }
 
+    /// Resolve an explicit request condition. No timeframe is inferred from timestamp spacing.
+    pub fn timeframe_id(&self, name: Option<&str>) -> Result<Option<i64>> {
+        match (self.config.timeframes.is_empty(), name) {
+            (true, None) => Ok(None),
+            (true, Some(_)) => Err(Error::Request(
+                "legacy model does not accept timeframe conditioning".into(),
+            )),
+            (false, None) => Err(Error::Request(
+                "conditioned model requires an explicit timeframe".into(),
+            )),
+            (false, Some(name)) => {
+                if !self.config.timeframes.iter().any(|value| value == name) {
+                    return Err(Error::Request(format!(
+                        "unsupported timeframe {name:?} for this checkpoint"
+                    )));
+                }
+                let id = TIMEFRAME_NAMES
+                    .iter()
+                    .position(|&value| value == name)
+                    .ok_or_else(|| {
+                        Error::Request("checkpoint timeframe registry was modified".into())
+                    })?;
+                Ok(Some(id as i64))
+            }
+        }
+    }
+
     /// `HierarchicalEmbedding` plus `TemporalEmbedding`: ids `[B, L]` int64 and calendar stamps
     /// `[B, L, 5]` int64 (minute, hour, weekday, day, month).
     fn embed(&self, s1_ids: &Tensor, s2_ids: &Tensor, stamp: &Tensor) -> Tensor {
@@ -138,7 +190,11 @@ impl Kronos {
         // Python sums hour + weekday + day + month + minute, in that order.
         let field = |i: usize| self.time_emb[i].forward(&stamp.select(2, i as i64));
         let temporal = field(1) + field(2) + field(3) + field(4) + field(0);
-        x + temporal
+        let x = x + temporal;
+        match &self.timeframe_embedding {
+            Some(embedding) => x + embedding.forward(&stamp.select(2, 5)),
+            None => x,
+        }
     }
 
     /// Transformer trunk and final norm: the context `[B, L, d_model]`.
@@ -176,6 +232,7 @@ impl Kronos {
             length: 0,
             capacity,
             dependency: None,
+            timeframe_ids: None,
         }
     }
 
@@ -189,6 +246,9 @@ impl Kronos {
         stamp: &Tensor,
         cache: &mut KvCache,
     ) -> Result<(Tensor, Tensor)> {
+        if self.timeframe_embedding.is_some() {
+            self.check_inputs(s1_ids, s2_ids, stamp)?;
+        }
         let (batch, len) = (s1_ids.size()[0], s1_ids.size()[1]);
         let start = cache.length;
         let end = start + len;
@@ -202,6 +262,20 @@ impl Kronos {
                 "KV cache holds {} rows, got {batch}",
                 cache.context.size()[0]
             )));
+        }
+        if self.timeframe_embedding.is_some() {
+            let ids = stamp.select(2, 5).select(1, 0);
+            if start == 0 {
+                cache.timeframe_ids = Some(ids.copy());
+            } else if !cache
+                .timeframe_ids
+                .as_ref()
+                .is_some_and(|previous| previous.equal(&ids))
+            {
+                return Err(Error::Request(
+                    "KV cache timeframe identity mismatch".into(),
+                ));
+            }
         }
         let x = self.transformer.forward_cached(
             &self.embed(s1_ids, s2_ids, stamp),
@@ -324,9 +398,19 @@ impl Kronos {
     /// Checks token ids and stamps before they reach an embedding lookup.
     pub fn check_inputs(&self, s1_ids: &Tensor, s2_ids: &Tensor, stamp: &Tensor) -> Result<()> {
         let size = s1_ids.size();
-        if size.len() != 2 || s2_ids.size() != size || stamp.size() != [size[0], size[1], 5] {
+        let width = if self.timeframe_embedding.is_some() {
+            6
+        } else {
+            5
+        };
+        if size.len() != 2
+            || size[0] == 0
+            || size[1] == 0
+            || s2_ids.size() != size
+            || stamp.size() != [size[0], size[1], width]
+        {
             return Err(Error::Request(format!(
-                "expected ids [B, L] and stamps [B, L, 5], got {size:?}, {:?}, {:?}",
+                "expected nonempty ids [B, L] and stamps [B, L, {width}], got {size:?}, {:?}, {:?}",
                 s2_ids.size(),
                 stamp.size()
             )));
@@ -349,6 +433,26 @@ impl Kronos {
                 return Err(Error::Request(format!("{name} stamp out of range")));
             }
         }
+        if width == 6 {
+            let ids = stamp.select(2, 5);
+            let mut supported = Tensor::zeros_like(&ids).to_kind(Kind::Bool);
+            for name in &self.config.timeframes {
+                let id = self
+                    .timeframe_id(Some(name))?
+                    .expect("conditioned identity");
+                supported = supported.logical_or(&ids.eq(id));
+            }
+            if supported.all().int64_value(&[]) != 1 {
+                return Err(Error::Request(
+                    "timeframe stamp is not supported by this checkpoint".into(),
+                ));
+            }
+            if ids.eq_tensor(&ids.narrow(1, 0, 1)).all().int64_value(&[]) != 1 {
+                return Err(Error::Request(
+                    "each series must contain one consistent timeframe identity".into(),
+                ));
+            }
+        }
         Ok(())
     }
 }
@@ -356,6 +460,89 @@ impl Kronos {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conditioned_cache_refuses_identity_switch_before_mutating_prefix() {
+        let engine = crate::test_support::tiny_engine_with_timeframes(&["H1", "M5"], None).unwrap();
+        let ids = Tensor::zeros([1, 2], (Kind::Int64, Device::Cpu));
+        let stamp = Tensor::zeros([1, 2, 6], (Kind::Int64, Device::Cpu));
+        let _ = stamp.narrow(2, 3, 2).fill_(1);
+        let _ = stamp.narrow(2, 5, 1).fill_(4);
+        let mut cache = engine.model.new_cache(1, 8);
+        let _ = engine
+            .model
+            .decode_s1_cached(&ids, &ids, &stamp, &mut cache)
+            .unwrap();
+        let next_ids = ids.narrow(1, 0, 1);
+        let next_stamp = stamp.narrow(1, 0, 1).copy();
+        let _ = next_stamp.narrow(2, 5, 1).fill_(1);
+        assert!(engine
+            .model
+            .decode_s1_cached(&next_ids, &next_ids, &next_stamp, &mut cache)
+            .is_err());
+        assert_eq!(cache.context().size()[1], 2);
+        let _ = next_stamp.narrow(2, 5, 1).fill_(4);
+        let (_, context) = engine
+            .model
+            .decode_s1_cached(&next_ids, &next_ids, &next_stamp, &mut cache)
+            .unwrap();
+        assert_eq!(context.size()[1], 3);
+        cache.repeat_interleave(2);
+        let repeated = next_ids.repeat([2, 1]);
+        assert!(engine
+            .model
+            .decode_s1_cached(
+                &repeated,
+                &repeated,
+                &next_stamp.repeat([2, 1, 1]),
+                &mut cache
+            )
+            .is_ok());
+    }
+
+    #[test]
+    fn conditioned_registry_is_canonical_and_stamps_must_be_consistent() {
+        let engine = crate::test_support::tiny_engine_with_timeframes(&["H1", "M5"], None).unwrap();
+        assert_eq!(engine.model.timeframe_id(Some("H1")).unwrap(), Some(4));
+        assert_eq!(engine.model.timeframe_id(Some("M5")).unwrap(), Some(1));
+        assert!(engine.model.timeframe_id(None).is_err());
+        assert!(engine.model.timeframe_id(Some("m5")).is_err());
+        assert!(engine.model.timeframe_id(Some("D1")).is_err());
+        let ids = Tensor::zeros([1, 4], (Kind::Int64, Device::Cpu));
+        let stamp = Tensor::zeros([1, 4, 6], (Kind::Int64, Device::Cpu));
+        let _ = stamp.narrow(2, 3, 2).fill_(1);
+        let _ = stamp.narrow(2, 5, 1).fill_(4);
+        engine.model.check_inputs(&ids, &ids, &stamp).unwrap();
+        let (h1, _) = engine.model.decode_s1(&ids, &ids, &stamp);
+        let _ = stamp.narrow(2, 5, 1).fill_(1);
+        let (m5, _) = engine.model.decode_s1(&ids, &ids, &stamp);
+        assert!(
+            !h1.allclose(&m5, 1e-5, 1e-6, false),
+            "distinct nonzero condition rows must change logits"
+        );
+        let _ = stamp.narrow(1, 1, 1).narrow(2, 5, 1).fill_(4);
+        assert!(engine.model.check_inputs(&ids, &ids, &stamp).is_err());
+        let _ = stamp.narrow(2, 5, 1).fill_(0);
+        assert!(engine.model.check_inputs(&ids, &ids, &stamp).is_err());
+        assert!(engine
+            .model
+            .check_inputs(&ids, &ids, &stamp.to_kind(Kind::Float))
+            .is_err());
+        assert!(engine
+            .model
+            .check_inputs(&ids, &ids, &stamp.narrow(2, 0, 5))
+            .is_err());
+        let legacy = crate::test_support::tiny_engine();
+        assert!(legacy.model.timeframe_id(Some("H1")).is_err());
+    }
+
+    #[test]
+    fn malformed_conditioned_checkpoints_are_rejected_at_load() {
+        for names in [vec!["H1", "H1"], vec!["h1"], vec!["H2"]] {
+            assert!(crate::test_support::tiny_engine_with_timeframes(&names, None).is_err());
+        }
+        assert!(crate::test_support::tiny_engine_with_timeframes(&["H1"], Some(1)).is_err());
+    }
 
     #[test]
     fn dependency_cache_matches_oracle_for_multirow_appends_and_suffix_queries() {

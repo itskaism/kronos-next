@@ -64,6 +64,13 @@ fn save(dir: &Path, config: serde_json::Value, tensors: &[(String, Tensor)]) {
 }
 
 pub(crate) fn tiny_engine() -> Engine {
+    tiny_engine_with_timeframes(&[], None).unwrap()
+}
+
+pub(crate) fn tiny_engine_with_timeframes(
+    timeframes: &[&str],
+    embedding_rows: Option<i64>,
+) -> crate::Result<Engine> {
     tch::set_num_threads(1);
     let id = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!("kronos-native-test-{}-{id}", std::process::id()));
@@ -94,10 +101,17 @@ pub(crate) fn tiny_engine() -> Engine {
     add(&mut t, "dep_layer.norm.weight", &[16]);
     linear(&mut t, "head.proj_s1", 16, 4, true);
     linear(&mut t, "head.proj_s2", 16, 4, true);
+    if !timeframes.is_empty() {
+        add(
+            &mut t,
+            "timeframe_embedding.weight",
+            &[embedding_rows.unwrap_or(9), 16],
+        );
+    }
     save(
         &model,
         json!({"s1_bits":2,"s2_bits":2,"n_layers":2,"d_model":16,
-        "n_heads":2,"ff_dim":32,"learn_te":true}),
+            "n_heads":2,"ff_dim":32,"learn_te":true,"timeframes":timeframes}),
         &t,
     );
     t.clear();
@@ -126,8 +140,10 @@ pub(crate) fn tiny_engine() -> Engine {
         "n_enc_layers":2,"n_dec_layers":2,"s1_bits":2,"s2_bits":2,"group_size":2}),
         &t,
     );
-    let mut engine = Engine::load(&model, &tokenizer, Device::Cpu).unwrap();
-    engine.max_context = 8;
+    let loaded = Engine::load(&model, &tokenizer, Device::Cpu);
     std::fs::remove_dir_all(root).unwrap();
-    engine
+    loaded.map(|mut engine| {
+        engine.max_context = 8;
+        engine
+    })
 }

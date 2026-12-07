@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use kronos_engine::forecast::{normalization, normalize};
 use kronos_engine::sampling::{draw, probabilities};
 use kronos_engine::{
-    calendar, Engine, FixedUniforms, ForecastRequest, SamplingParams, Series, SplitMix64,
-    UniformSource,
+    calendar, Engine, FixedUniforms, ForecastRequest, InferenceOptions, Kronos, SamplingParams,
+    Series, SplitMix64, UniformSource,
 };
 use serde_json::Value;
 use tch::{Device, Kind, Tensor};
@@ -47,10 +47,24 @@ fn goldens() -> Goldens {
             meta_path.display()
         )
     });
-    Goldens {
-        root,
-        meta: serde_json::from_str(&text).expect("meta.json parses"),
+    let meta: Value = serde_json::from_str(&text).expect("meta.json parses");
+    if std::env::var("KRONOS_REQUIRE_CUDA").as_deref() == Ok("1") {
+        assert!(
+            tch::Cuda::is_available(),
+            "CUDA parity required but native libtorch has no CUDA device"
+        );
+        assert!(
+            meta["devices"].get("cuda").is_some(),
+            "CUDA parity required but CUDA goldens are absent"
+        );
+        assert!(
+            meta["synthetic_conditioned"]["devices"]
+                .get("cuda")
+                .is_some(),
+            "CUDA parity required but conditioned CUDA goldens are absent"
+        );
     }
+    Goldens { root, meta }
 }
 
 impl Goldens {
@@ -505,6 +519,125 @@ fn forecasts_match_python() {
                     FORECAST_RTOL,
                 );
                 assert!(!control.pass, "a changed input went unnoticed");
+            }
+        }
+    }
+}
+
+#[test]
+fn synthetic_conditioned_components_and_forecasts_match_python() {
+    let g = goldens();
+    let directory = g.meta["synthetic_conditioned"]["dir"]
+        .as_str()
+        .expect("regenerate goldens to include the synthetic conditioned fixture");
+    let folder = g.root.join(directory);
+    let _guard = tch::no_grad_guard();
+    for (device_name, device) in g.devices() {
+        assert!(
+            g.meta["synthetic_conditioned"]["devices"]
+                .get(&device_name)
+                .is_some(),
+            "conditioned goldens must cover every requested device"
+        );
+        let model = Kronos::load(&folder.join("model"), device).unwrap();
+        assert_eq!(model.config.timeframes, ["H1", "M5"]);
+        let mut engine =
+            Engine::load(&folder.join("model"), &folder.join("tokenizer"), device).unwrap();
+        engine.max_context = 8;
+        for (name, id) in [("H1", 4), ("M5", 1)] {
+            assert_eq!(model.timeframe_id(Some(name)).unwrap(), Some(id));
+            let tensors = g.tensors(&format!(
+                "{directory}/{device_name}/components_{name}.safetensors"
+            ));
+            let first = tensors["s1_ids"].to_device(device);
+            let second = tensors["s2_ids"].to_device(device);
+            let stamp = tensors["x_stamp"].to_device(device);
+            model.check_inputs(&first, &second, &stamp).unwrap();
+            let (logits, context) = model.decode_s1(&first, &second, &stamp);
+            for (key, actual) in [
+                ("s1_logits", logits),
+                ("context", context.shallow_clone()),
+                (
+                    "s2_logits_query",
+                    model.decode_s2(&context, &tensors["s2_query"].to_device(device)),
+                ),
+                ("s2_logits_full", model.decode_s2(&context, &first)),
+            ] {
+                assert_close(
+                    &format!("synthetic {device_name} {name} {key}"),
+                    &actual,
+                    &tensors[key],
+                    MODEL_ATOL,
+                    MODEL_RTOL,
+                );
+            }
+            let changed = stamp.copy();
+            let _ = changed.narrow(2, 5, 1).fill_(if id == 4 { 1 } else { 4 });
+            let (other, _) = model.decode_s1(&first, &second, &changed);
+            assert!(
+                !other.to_device(Device::Cpu).allclose(
+                    &tensors["s1_logits"],
+                    MODEL_RTOL,
+                    MODEL_ATOL,
+                    false
+                ),
+                "changing identity must be visible in component outputs"
+            );
+            for (case_name, top_k, top_p) in [("greedy", 1, 1.0), ("sampled", 0, 0.9)] {
+                for use_cache in [false, true] {
+                    let suffix = if use_cache { "_cache" } else { "" };
+                    let tensors = g.tensors(&format!(
+                        "{directory}/{device_name}/forecast_{name}_{case_name}{suffix}.safetensors"
+                    ));
+                    let values = Vec::<f64>::try_from(tensors["values"].view([-1])).unwrap();
+                    let rows: Vec<[f64; 6]> = values
+                        .chunks_exact(6)
+                        .map(|row| row.try_into().unwrap())
+                        .collect();
+                    let wall = Vec::<i64>::try_from(&tensors["wall_seconds"]).unwrap();
+                    let series = Series {
+                        values: rows[..5].to_vec(),
+                        wall_seconds: wall[..5].to_vec(),
+                    };
+                    let request = ForecastRequest {
+                        pred_len: 9,
+                        use_cache,
+                        sample_count: 2,
+                        future_wall_seconds: wall[5..].to_vec(),
+                        sampling: SamplingParams {
+                            temperature: 1.0,
+                            top_k,
+                            top_p,
+                        },
+                    };
+                    let mut uniforms: Box<dyn UniformSource> = match tensors.get("uniforms") {
+                        Some(values) => {
+                            Box::new(FixedUniforms::new(Vec::<f32>::try_from(values).unwrap()))
+                        }
+                        None => Box::new(SplitMix64::new(7)),
+                    };
+                    let output = engine
+                        .forecast_with_options(
+                            &series,
+                            &request,
+                            uniforms.as_mut(),
+                            InferenceOptions {
+                                timeframe: Some(name),
+                            },
+                        )
+                        .unwrap();
+                    for (key, values) in [
+                        ("s1_tokens", output.s1_tokens),
+                        ("s2_tokens", output.s2_tokens),
+                    ] {
+                        assert_exact(&format!("synthetic {device_name} {name} {case_name} cache={use_cache} {key}"),
+                                     &Tensor::from_slice(&values).view([9, 2]), &tensors[key]);
+                    }
+                    for (key, values) in [("raw", output.raw), ("repaired", output.repaired)] {
+                        assert_close(&format!("synthetic {device_name} {name} {case_name} cache={use_cache} {key}"),
+                                     &Tensor::from_slice(&values).view([2, 9, 6]), &tensors[key], FORECAST_ATOL, FORECAST_RTOL);
+                    }
+                }
             }
         }
     }

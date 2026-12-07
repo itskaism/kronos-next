@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Rust engine and CLI support explicit canonical timeframe conditioning without depending on the JSON/process-client proposals. Synthetic CPU/CUDA parity fixtures cover sampled and greedy forecasts, cache transitions and identity controls; required-CUDA mode fails instead of silently skipping unavailable GPU coverage.
+
 - CSV fine-tuning on instruments other than XAUUSD (forex, crypto, futures, equities, ETFs) through an opt-in version-2 data contract backed by `InstrumentSpec`; quote, unit, calendar, roll/adjustment and missing-channel semantics must be declared. The XAUUSD contract is unchanged.
 - Opt-in `s1_conditioning: teacher_forced` for predictor training in the CSV and Qlib trainers: S2 is conditioned on the true S1 token instead of a sampled one. The default `sampled` objective, validation and resume of earlier runs are unchanged; the policy is written to `training_options.json` beside exported weights.
 - Opt-in `predictor_precision: bf16` for predictor training: CUDA autocast of the predictor forward pass and loss only, refused on devices without native BF16. The tokenizer, parameters, optimizer state and validation stay FP32; the default `fp32` is unchanged and bound into exact resume only when changed.
