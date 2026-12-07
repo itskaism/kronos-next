@@ -2,7 +2,7 @@
 
 A Kronos predictor reads the tokens of the tokenizer it was trained with.  The released pairs are
 Kronos-mini with Kronos-Tokenizer-2k, and Kronos-small and Kronos-base with Kronos-Tokenizer-base.
-Nothing in the classes checks the pair: the project artificial-hedge/dipcatcher reports Kronos-small
+The predictor checks token widths at construction. The project artificial-hedge/dipcatcher reports Kronos-small
 loaded with Tokenizer-2k as 2.5 to 6 times worse on its distribution score, with no error and no
 warning (their figure, not reproduced here).
 

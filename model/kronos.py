@@ -8,6 +8,7 @@ import json
 import secrets
 
 from model.forecast import ForecastResult, COLUMNS
+from kronos_ops.checkpoint_pairing import require_pair
 
 from tqdm import trange
 
@@ -707,6 +708,7 @@ def calc_time_stamps(x_timestamp):
 class KronosPredictor:
 
     def __init__(self, model, tokenizer, device=None, max_context=512, clip=5):
+        require_pair(model, tokenizer)
         self.tokenizer = tokenizer
         self.model = model
         _validate_request(1, 1, 1, 1, max_context, 1.0, 0, 1.0)
