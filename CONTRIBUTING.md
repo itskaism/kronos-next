@@ -10,7 +10,7 @@ documentation.
 
 ## Set up
 
-You need Python 3.11 or 3.12 and [uv](https://docs.astral.sh/uv/).
+You need Python 3.11, 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 git clone https://github.com/itskaism/kronos-next.git
@@ -109,7 +109,7 @@ asks for these details.
 ## CI
 
 The `tests` workflow runs on every pull request and on every push to `main`:
-the offline suite on Python 3.11 and 3.12, checkpoint parity against pinned
+the offline suite on Python 3.11, 3.12 and 3.13, checkpoint parity against pinned
 upstream revisions, a clean wheel build and install, dependency audits and
 workflow linting.
 

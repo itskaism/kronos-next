@@ -31,7 +31,7 @@ Kronos import package names and contains these import packages:
   top-level Qlib training scripts are not included.
 
 The wheel exposes the console scripts declared in `pyproject.toml`. Its
-supported interpreter range is Python 3.11 through 3.12 (`>=3.11,<3.13`). CI
+supported interpreter range is Python 3.11 through 3.13 (`>=3.11,<3.14`). CI
 builds, exact-lock installs, imports, and invokes every console script with
 `--help` from outside the source checkout on each supported interpreter.
 
@@ -45,10 +45,30 @@ pip install '.[plotting]'
 ```
 
 `uv sync --frozen --all-extras` preserves the full development environment,
-including plotting, ONNX and the web UI. `requirements.txt` lists core pins only.
-The exact package versions and artifacts in `uv.lock` are retained; only the
-project's dependency edges move to the optional extra. This reduces optional
-plotting dependencies, not the substantial PyTorch runtime requirement.
+including plotting, ONNX and the web UI. `requirements.txt` mirrors the core
+requirements, including Python-version markers. Plotting remains optional;
+PyTorch is still a substantial runtime dependency.
+
+## Dependency policy
+
+`uv.lock` records exact versions and artifact hashes for reproducible development,
+CI and wheel smoke tests. Install with `uv sync --frozen` when reproducing a run.
+For library installs beside other packages, ancillary dependencies use bounded
+ranges beginning at the tested, patched versions: einops, certifi, filelock,
+fsspec, idna, PyYAML, tqdm and urllib3. CI separately resolves `lowest-direct`,
+audits that resolved set, and runs the complete offline suite on each supported
+Python. This checks declared direct minimums; it does not claim every combination
+inside every range is numerically equivalent.
+
+PyTorch, Hugging Face Hub, safetensors and the numerical preprocessing libraries
+retain exact versions until broader compatibility has been measured. Python
+3.11/3.12 retain NumPy 1.26.4 and pandas 2.2.2. Those releases lack Python 3.13
+wheels, so Python 3.13 selects NumPy 2.3.5 and pandas 2.3.3. The latter combination
+has its own offline, wheel, audit and pinned-checkpoint regression gates.
+Changing NumPy's major version can change arithmetic promotion; cross-version
+stochastic paths are not promised bit-identical. New NumPy-2 training resumes
+bind NumPy and pandas versions explicitly, while NumPy-1 resume identities remain
+unchanged. Use the original frozen runtime to continue an existing training run.
 
 `kronos-dukascopy` adds a separate, opt-in acquisition boundary. The wheel
 bundles its bridge, locked npm manifest, and private Linux process supervisor,

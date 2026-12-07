@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -76,9 +76,13 @@ jobs:
         run: .venv/bin/python -m compileall -q kronos_ops finetune finetune_csv model scripts tests webui
 
   checkpoint-regression:
-    name: checkpoint regression / pinned revisions
+    name: checkpoint regression / Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
     env:
       HF_HOME: ${{ github.workspace }}/.cache/huggingface
       HF_HUB_DISABLE_TELEMETRY: "1"
@@ -89,16 +93,16 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           version: 0.11.21
           enable-cache: true
           cache-dependency-glob: uv.lock
-          cache-suffix: checkpoint-3.11-${{ github.event_name }}
+          cache-suffix: checkpoint-${{ matrix.python-version }}-${{ github.event_name }}
       - name: Recreate the locked environment
-        run: uv sync --python 3.11 --frozen --all-extras
+        run: uv sync --python "${{ matrix.python-version }}" --frozen --all-extras
       - name: Verify checkpoint and tokenizer evidence
         run: >-
           .venv/bin/python scripts/verify_checkpoint_manifest.py
@@ -108,7 +112,7 @@ jobs:
       - name: Upload checkpoint verification receipt
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: kronos-checkpoint-verification
+          name: kronos-checkpoint-verification-python-${{ matrix.python-version }}
           path: ${{ runner.temp }}/checkpoint-verification.json
           if-no-files-found: error
           retention-days: 7
@@ -171,7 +175,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -286,7 +290,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -324,3 +328,52 @@ jobs:
           --no-deps
           --disable-pip
           --strict
+
+  lowest-dependencies:
+    name: lowest direct dependencies / Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: 0.11.21
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+          cache-suffix: lowest-${{ matrix.python-version }}-${{ github.event_name }}
+      - name: Resolve the declared direct minimums without rewriting uv.lock
+        run: >-
+          uv pip compile pyproject.toml --all-extras
+          --python-version "${{ matrix.python-version }}"
+          --resolution lowest-direct --generate-hashes
+          --output-file "$RUNNER_TEMP/lowest-runtime.txt"
+      - name: Install the minimum environment and project
+        run: |
+          uv venv --python "${{ matrix.python-version }}" .venv
+          uv pip sync --python .venv/bin/python --require-hashes "$RUNNER_TEMP/lowest-runtime.txt"
+          uv pip install --python .venv/bin/python --no-deps --no-build-isolation -e .
+      - name: Audit the resolved minimum environment
+        run: >-
+          uvx --python "${{ matrix.python-version }}" --from pip-audit==2.9.0 pip-audit
+          --requirement "$RUNNER_TEMP/lowest-runtime.txt"
+          --no-deps --disable-pip --strict
+      - name: Run the full offline suite at the direct minimums
+        env:
+          HF_HUB_OFFLINE: "1"
+          UV_OFFLINE: "1"
+        run: >-
+          .venv/bin/python scripts/run_network_isolated.py --
+          .venv/bin/python -m pytest
+          -m "not checkpoint and not package" --disable-socket
+          -n auto --dist worksteal

@@ -103,7 +103,7 @@ def export_inference(model, path):
     if not hasattr(model, '_adapter_lineage'):
         model.save_pretrained(path)
         if hasattr(model, '_predictor_training_options'):
-            ExactResume._json(Path(path) / 'training_options.json', model._predictor_training_options)
+            _export_training_options(model, model, path)
         return
     merged = copy.deepcopy(model).cpu()
     adapters = {}
@@ -125,4 +125,20 @@ def export_inference(model, path):
                    training_state_sha256=state_digest(model), merged_state_sha256=state_digest(merged))
     ExactResume._json(Path(path) / 'adapter_lineage.json', lineage)
     if hasattr(model, '_predictor_training_options'):
-        ExactResume._json(Path(path) / 'training_options.json', model._predictor_training_options)
+        _export_training_options(model, merged, path)
+
+
+def _export_training_options(training_model, exported_model, path):
+    from kronos_ops.state_identity import constructor_config_digest
+    options = dict(training_model._predictor_training_options)
+    pairing = getattr(training_model, "_training_tokenizer_pair", None)
+    if pairing is not None:
+        options["checkpoint_pairing"] = {
+            "schema_version": 2, "digest_algorithm": "named_tensors_sha256_v1",
+            "model_state_sha256": state_digest(exported_model),
+            "tokenizer_state_sha256": pairing["tokenizer_state_sha256"],
+            "config_digest_algorithm": "constructor_config_sha256_v1",
+            "model_config_sha256": constructor_config_digest(exported_model),
+            "tokenizer_config_sha256": pairing["tokenizer_config_sha256"],
+        }
+    ExactResume._json(Path(path) / "training_options.json", options)

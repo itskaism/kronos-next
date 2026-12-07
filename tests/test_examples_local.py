@@ -4,11 +4,13 @@ import importlib
 import sys
 from types import SimpleNamespace
 
+import numpy as np
 import pandas as pd
 import pytest
 import yaml
 
 from examples import local_inputs
+from model.forecast import ForecastResult
 
 
 @pytest.fixture
@@ -46,8 +48,10 @@ def local_example(tmp_path, monkeypatch):
         return call
 
     def paths(kwargs):
-        close = pd.DataFrame({"close": [11.0] * kwargs["pred_len"]}, index=pd.DatetimeIndex(kwargs["y_timestamp"]))
-        return SimpleNamespace(quantile_frame=lambda q: close)
+        shape = (1, kwargs["sample_count"], kwargs["pred_len"], 6)
+        raw = np.broadcast_to(np.array([10., 12., 9., 11., 0., 0.], dtype=np.float32), shape).copy()
+        return ForecastResult(raw, raw.copy(), (pd.DatetimeIndex(kwargs["y_timestamp"]),),
+                              {"sampling": {"seed": kwargs["seed"], "sample_count": kwargs["sample_count"]}})
 
     predictor = SimpleNamespace(
         predict=record("predict", lambda kwargs: object()),

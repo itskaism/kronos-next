@@ -17,6 +17,7 @@ REQUIRED_JOBS = {
     "package-smoke",
     "quality-security",
     "dependency-audit",
+    "lowest-dependencies",
 }
 PINNED_ACTION = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 APPROVED_ACTIONS = {
@@ -26,17 +27,6 @@ APPROVED_ACTIONS = {
     "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
     "astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78",
     "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
-}
-# RustSec advisories accepted in rust/deny.toml: zip 0.6.6 and zstd-safe 5.0.2, both pulled in
-# by tch 0.24.0 and reachable only through paths the engine does not use (repository issue 19).
-ACCEPTED_RUST_ADVISORIES = {
-    "RUSTSEC-2026-0367",
-    "RUSTSEC-2026-0368",
-    "RUSTSEC-2026-0369",
-    "RUSTSEC-2026-0403",
-    "RUSTSEC-2026-0429",
-    "RUSTSEC-2026-0545",
-    "RUSTSEC-2026-0548",
 }
 
 
@@ -79,6 +69,21 @@ def test_offline_ci_is_full_cross_version_and_socket_blocked():
         'pytest -m "not checkpoint and not package" --disable-socket' in commands
     )
     assert "focused" not in commands.lower()
+
+
+def test_locked_and_lowest_jobs_cover_the_supported_python_range():
+    jobs = _workflow()["jobs"]
+    versions = {"3.11", "3.12", "3.13"}
+    for name in ("offline-tests", "package-smoke", "dependency-audit", "lowest-dependencies"):
+        assert set(jobs[name]["strategy"]["matrix"]["python-version"]) == versions
+    assert set(jobs["checkpoint-regression"]["strategy"]["matrix"]["python-version"]) == {"3.11", "3.13"}
+    minimums = " ".join(_commands(jobs["lowest-dependencies"]).split())
+    assert "uv pip compile pyproject.toml --all-extras" in minimums
+    assert "--resolution lowest-direct --generate-hashes" in minimums
+    assert "--require-hashes" in minimums
+    assert "pip-audit" in minimums and "--strict" in minimums
+    assert 'pytest -m "not checkpoint and not package" --disable-socket' in minimums
+    assert "scripts/run_network_isolated.py" in minimums
 
 
 def test_offline_suite_runs_on_xdist_workers_and_gates_stay_serial() -> None:
@@ -396,7 +401,9 @@ def _step_index(job_name: str, name: str) -> int:
 def test_rust_workflow_runs_for_rust_and_reference_changes_on_main_and_pull_requests() -> None:
     workflow = _workflow(RUST_WORKFLOW)
     triggers = _workflow_triggers(workflow)
-    paths = ["rust/**", "model/**", "evidence/checkpoint-manifest.json", "pyproject.toml", "uv.lock",
+    paths = ["rust/**", "model/**", "kronos_ops/rust_client.py", "tests/test_rust_process_client.py",
+             "tests/conftest.py", "scripts/run_network_isolated.py",
+             "evidence/checkpoint-manifest.json", "pyproject.toml", "uv.lock",
              ".github/workflows/rust.yml"]
     assert triggers == {
         "push": {"branches": ["main"], "paths": paths},
@@ -505,7 +512,7 @@ def test_rust_parity_regenerates_goldens_from_the_verified_snapshot() -> None:
     )
 
 
-def test_rust_advisories_are_audited_with_exactly_the_accepted_exceptions() -> None:
+def test_rust_advisories_are_audited_without_exceptions() -> None:
     steps = _rust_steps("rust-checks")
     audit = steps["Audit Cargo.lock against the RustSec advisories"]
     assert re.fullmatch(r"\d+\.\d+\.\d+", audit["env"]["CARGO_DENY_VERSION"])
@@ -516,8 +523,36 @@ def test_rust_advisories_are_audited_with_exactly_the_accepted_exceptions() -> N
         "rust-checks", "Audit Cargo.lock against the RustSec advisories"
     )
     deny = tomllib.loads((ROOT / "rust" / "deny.toml").read_text(encoding="utf-8"))
-    ignored = deny["advisories"]["ignore"]
-    assert {entry["id"] for entry in ignored} == ACCEPTED_RUST_ADVISORIES
-    assert len(ignored) == len(ACCEPTED_RUST_ADVISORIES)
-    for entry in ignored:
-        assert "issue 19" in entry["reason"], entry["id"]
+    assert deny["advisories"]["ignore"] == []
+    graph = steps["Verify archive dependency removal"]
+    assert graph["working-directory"] == "rust"
+    assert graph["run"] == "python3 verify_dependencies.py"
+    manifest = tomllib.loads((ROOT / "rust" / "Cargo.toml").read_text())
+    assert manifest["patch"]["crates-io"]["zip"] == {"path": "zip-disabled"}
+    packages = tomllib.loads((ROOT / "rust" / "Cargo.lock").read_text())["package"]
+    zip_packages = [p for p in packages if p["name"] == "zip"]
+    assert len(zip_packages) == 1 and "source" not in zip_packages[0]
+    assert not zip_packages[0].get("dependencies")
+    assert not {"zstd", "zstd-safe", "zstd-sys", "aes", "bzip2", "flate2"}.intersection(
+        p["name"] for p in packages)
+
+
+def test_rust_json_client_gate_runs_the_compiled_worker_without_network() -> None:
+    steps = _rust_steps("rust-parity")
+    assert "--extra dev" in steps["Recreate the locked environment"]["run"]
+    build = steps["Build the native JSON worker"]
+    exercise = steps["Test real JSON process roundtrips with tiny checkpoints"]
+    assert build["run"] == "cargo build --release --locked --bin kronos-rs"
+    assert exercise["env"]["KRONOS_RUST_BIN"] == "${{ github.workspace }}/rust/target/release/kronos-rs"
+    assert exercise["env"]["HF_HUB_OFFLINE"] == "1"
+    command = " ".join(exercise["run"].split())
+    assert "scripts/run_network_isolated.py --" in command
+    assert "python -m pytest tests/test_rust_process_client.py --disable-socket" in command
+    assert "--require-native-rust" in command
+    for event in ("push", "pull_request"):
+        paths = _workflow_triggers(_workflow(RUST_WORKFLOW))[event]["paths"]
+        assert "tests/conftest.py" in paths
+        assert "scripts/run_network_isolated.py" in paths
+    assert _step_index("rust-parity", "Build the native JSON worker") < _step_index(
+        "rust-parity", "Test real JSON process roundtrips with tiny checkpoints"
+    )

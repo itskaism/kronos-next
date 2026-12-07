@@ -12,6 +12,32 @@ repository.
 
 ### Added
 
+- A predictor-based tokenizer audit reports per-channel reconstruction, clipping, repair rates and code usage using the same normalization as forecasting, with explicit data provenance and missing-channel declarations.
+- Opt-in per-layer hidden states from native `decode_s1(..., output_hidden_states=True)` for feature extraction; the default returns the same pair of tensors and ONNX explicitly refuses the option (issue #2; reference: josephway/Kronos).
+- Ordinary forecasts can stream checked path chunks and population moments without retaining previous chunks. Collection preallocates its final arrays; the output cap is opt-in and remains unbounded by default.
+- Optional ordinary-forecast stage profiling separates tokenization, initial prefill, subsequent decoding and detokenization in an additional instrumented run; uninstrumented latency samples and setup costs remain separate.
+- Native predictors can prepare one validated history/token snapshot for repeated draws, reusing the first prefill when caching is enabled. Contexts reference unchanged caller-owned models without copying weights or adding global locks.
+- A stdlib Rust process client runs independent forecast series in one native invocation and model load, with real-worker CI for batch results, optional channels, failures and cache transitions. Repeated calls reload checkpoints; this explicit offline interface does not replace `KronosPredictor`.
+
+- Rust `forecast-json` accepts bounded batches of OHLC/OHLCV/OHLCVA series and returns raw/repaired paths and the existing mean with one model load. It reuses engine validation and imputation; allocation bounds use overflow-safe arithmetic.
+
+- Rust `forecast --quantiles` exposes linearly interpolated pointwise empirical quantiles, computed on raw paths by default with an explicit repaired-path option and checked against NumPy golden paths.
+- Add paired moving-block bootstrap loss comparisons with shared chronological draws.
+- Add probabilities, Monte Carlo standard errors and Wilson intervals for boolean path events.
+- Document paired predictor-training ablations using existing configurations and ordinary run logs.
+
+- Add aligned raw, reversal-surrogate and residual-forecast information coefficients for evaluation.
+
+- Pool explicitly declared CSV instruments in both trainers with per-symbol windows, normalization and complete source identity checks.
+
+- Share training DataLoader and sampler construction between the CSV and Qlib pipelines while preserving batch, seed and validation ownership rules.
+
+- Reuse RNG initialization and duration formatting across training pipelines while retaining each pipeline's rank-seeding policy.
+
+- Support Python 3.13 with a separately pinned NumPy/pandas pair; retain the 3.11/3.12 numerical stack and audit/test bounded ancillary dependency minimums alongside the exact lock.
+- Export and consume local model/tokenizer state and configuration pairing declarations, including merged LoRA exports, without changing training resume identities.
+- Optional ModelScope loader for released pairs, refusing config or safetensors bytes that differ from the pinned Hugging Face artifacts.
+
 - CSV fine-tuning on instruments other than XAUUSD (forex, crypto, futures, equities, ETFs) through an opt-in version-2 data contract backed by `InstrumentSpec`; quote, unit, calendar, roll/adjustment and missing-channel semantics must be declared. The XAUUSD contract is unchanged.
 - Opt-in `s1_conditioning: teacher_forced` for predictor training in the CSV and Qlib trainers: S2 is conditioned on the true S1 token instead of a sampled one. The default `sampled` objective, validation and resume of earlier runs are unchanged; the policy is written to `training_options.json` beside exported weights.
 - Opt-in `predictor_precision: bf16` for predictor training: CUDA autocast of the predictor forward pass and loss only, refused on devices without native BF16. The tokenizer, parameters, optimizer state and validation stay FP32; the default `fp32` is unchanged and bound into exact resume only when changed.
@@ -30,6 +56,9 @@ repository.
 - Matplotlib and Pillow are explicit `plotting` extras instead of mandatory core dependencies; `--all-extras` retains the same locked development packages.
 
 ### Fixed
+
+- `KronosPredictor` refuses model/tokenizer token-width mismatches at construction, before either module moves to a device.
+- Rust builds remove upstream `zip` and its compression dependencies through a dependency-free archive-rejecting compatibility crate; the seven advisory exceptions are removed. `serde_json` is upgraded to 1.0.157 for RUSTSEC-2026-0649/0650. Engine safetensors loading is unchanged; tch NPZ and automatic libtorch archive extraction are unsupported.
 
 - Chunked forecasting sizes requests from the history actually consumed by the predictor, capped at `max_context`. Older rows no longer reduce chunk capacity or cause false workspace/token-slot rejections. Corrected chunk partitions can change sampled paths for the same seed on long inputs.
 - Rust CLI: CSV timestamps with impossible dates (February 30 rolled into March), nonzero fractional seconds (truncated) or a nonzero UTC offset (dropped) are now rejected with an error; a file must use one clock (naive, or UTC marked `Z`/`+00:00`), UTC output keeps its `Z`, and timestamp extension checks for overflow. Files with such timestamps that ran before now fail.

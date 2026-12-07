@@ -60,14 +60,14 @@ kernel tool at an early stage.
 
 | Python feature | State in Rust |
 |---|---|
-| Several series per request (`forecast_batch`, `predict_batch`) | One series with any number of paths. |
+| Several series per request (`forecast_batch`, `predict_batch`) | `forecast-json` executes independent series sequentially with one model load. |
 | Timeframe-conditioned checkpoints (`timeframes` in `config.json`) | Refused at load. |
 | `torch.multinomial` with a seeded torch generator | Replaced by an inverse-CDF draw fed by SplitMix64 uniforms. The same seed gives other paths than Python; the distribution is the same (see Parity). |
-| `ForecastResult`: quantiles, per-path statistics, checks, metadata and provenance hashes | Only raw paths, repaired paths, the mean over paths, the sampled token ids and the normalisation statistics. |
+| `ForecastResult`: quantiles, per-path statistics, checks, metadata and provenance hashes | Raw/repaired paths, mean and pointwise empirical quantiles are available; checks, full statistics and provenance are not ported. |
 | Chunked path generation (`kronos_ops/forecast_chunks.py`) | Not ported. |
 | ONNX backend | Not ported; this engine runs libtorch only. |
 | pandas inputs with timezones | The engine takes wall-clock seconds. The CLI accepts consistently naive or UTC whole-second timestamps; other offsets and mixed clocks are rejected. |
-| Python bindings | None yet. |
+| Python bindings | Explicit stdlib process client for offline batches; no in-process binding or transparent `KronosPredictor` replacement. |
 | Other checkpoints (Kronos-mini, Kronos-base) | Not tested. |
 | Fine-tuning | Out of scope: training stays in PyTorch. |
 
@@ -77,29 +77,26 @@ changes the time on the GPU (both measured below). Caching the keys and values o
 layer as well made no difference on the GPU and shortened the cached CPU forecast (see Benchmark).
 Fusing the rotary step and CUDA graphs are the next candidates.
 
-## Known dependency advisories
+## Disabled archive dependency
 
-`tch` 0.24.0 depends on `zip` 0.6.6, and `zip`'s default features bring in `zstd-safe` 5.0.2.
-The RustSec database lists seven advisories for them:
+`tch`/`torch-sys` 0.24.0 unconditionally depend on the old ZIP API. This workspace
+patches that dependency to the original, dependency-free [`zip-disabled`](zip-disabled/README.md)
+compatibility crate. It rejects archive operations without parsing, decompressing,
+extracting or writing archive bytes. Upstream `zip` 0.6.6, `zstd-safe` 5.0.2 and
+all of their compression/encryption dependencies are absent from the lockfile;
+`deny.toml` contains no advisory exceptions (issue #19). `serde_json` is at least
+1.0.157, fixing RUSTSEC-2026-0649 and RUSTSEC-2026-0650 found by the fresh audit.
 
-| Crate | Advisory | GitHub alias |
-|---|---|---|
-| `zip` 0.6.6 | RUSTSEC-2026-0367 | GHSA-vv5m-jxxh-4627 |
-| `zip` 0.6.6 | RUSTSEC-2026-0368 | GHSA-4v9h-p7m9-rh26 |
-| `zip` 0.6.6 | RUSTSEC-2026-0369 | GHSA-4684-h2q9-2vcp |
-| `zip` 0.6.6 | RUSTSEC-2026-0429 | GHSA-q7v9-x93c-xqv3 |
-| `zip` 0.6.6 | RUSTSEC-2026-0545 | GHSA-8hxf-qr8p-62x4 |
-| `zip` 0.6.6 | RUSTSEC-2026-0548 | GHSA-m665-v7pm-7grj |
-| `zstd-safe` 5.0.2 | RUSTSEC-2026-0403 | none |
+The engine's `config.json`/`model.safetensors` inputs and libtorch version are
+unchanged. tch's NPZ functions and automatic `download-libtorch` extraction are
+unsupported; provide libtorch separately as below. The upstream empty-list NPZ
+writer may create an empty file and return success without any archive operation;
+that is not a ZIP/NPZ file. NPY support is unaffected.
 
-`tch` uses `zip` only to read and write `.npz` archives (`tensor/npy.rs`), and `torch-sys` uses it
-only to unpack a libtorch download behind the `download-libtorch` feature, which this workspace
-does not enable. `kronos-engine` and `kronos-rs` never open a zip archive: they read
-`config.json`, `model.safetensors` and a CSV. The advisories therefore do not apply to what this
-engine parses, but the vulnerable code is linked. A program that calls `tch`'s `.npz` functions
-itself on untrusted files is exposed. CI accepts exactly these seven in `rust/deny.toml` and fails
-on any other. The dependency goes away when the engine moves to a `tch` release built on a fixed
-`zip`.
+CI checks the resolved dependency graph, audits it, tests fail-closed archive
+operations and exercises real safetensors checkpoints and forecast parity. This
+local compatibility layer is temporary until upstream makes NPZ optional or uses
+a suitable dependency; it is not a renamed copy or an advisory suppression.
 
 ## Build
 
@@ -376,3 +373,83 @@ and 35, caused by other work.
 On the GPU it changes nothing beyond the spread. On the CPU it shortened the cached forecast in every
 round but one, whose spread (1.9 to 11.9 s) came from the load; the fastest forecasts took 0.68 (8
 bars) and 0.46 (60 bars) of the time without it.
+
+## Empirical quantiles
+
+`kronos-rs forecast --model MODEL --tokenizer TOKENIZER --data bars.csv --samples 100
+--quantiles 0.1,0.5,0.9 --out quantiles.csv` emits `quantile,timestamps,open,high,low,
+close,volume,amount`, one row per requested level and forecast timestamp. Without
+`--quantiles`, output remains the repaired-path mean. Quantiles use **raw paths**
+by default, as Python's `ForecastResult.quantile_frame`; add `--quantiles-repaired`
+to select repaired paths. The path file from `--paths-out` remains raw.
+
+`ForecastOutput::quantiles(levels, repaired)` provides the same summaries in the
+library. Levels must contain 1 to 32 finite numbers in [0,1]; supplied order is
+preserved. Linear interpolation is checked against `numpy.quantile` on every
+pinned forecast golden, including sampled paths and endpoints. Pointwise sample
+quantiles are not calibrated coverage guarantees or simultaneous path intervals.
+
+## JSON batches
+
+`kronos-rs forecast-json --model MODEL --tokenizer TOKENIZER --request request.json
+--out result.json --device cpu` loads checkpoints **once** and executes the series
+in order. `--request -` reads stdin. Use `--max-context` and `--clip` as needed.
+
+```json
+{"schema_version":1,"request_id":"example","use_cache":true,"series":[
+  {"id":"instrument-a","timestamps":["2024-01-01T00:00:00Z","2024-01-01T01:00:00Z"],
+   "values":[[100,102,99,101],[101,103,100,102]],
+   "future_timestamps":["2024-01-01T02:00:00Z"],"sample_count":10,"seed":7}
+]}
+```
+
+Rows consistently contain OHLC, OHLCV or OHLCVA. Missing volume is zero;
+missing amount is volume times the OHLC mean, through the same engine helper as
+CSV. Each series can set `sampling` (`temperature`, `top_k`, `top_p`). An omitted
+sampling field uses the engine's defaults. Histories and futures use one naive or
+UTC clock; ordinary engine validation handles their ordering, lengths, finite
+values, sampling and workspace limits. Allocation arithmetic cannot wrap.
+
+The response echoes `schema_version`, `request_id`, `columns` and the ordered
+series' `id` and future `timestamps`, plus `raw_paths`, `repaired_paths` (sample,
+horizon, six channels) and repaired-path `mean` (horizon, six channels). Each series
+uses its own SplitMix64 seed, so series order does not change its paths. This is
+not same-seed equivalence with PyTorch's multinomial generator.
+
+The adapter supports 1–64 series, at most two million retained output cells,
+32 MiB input and 128 MiB serialized output. An oversized single forecast fails
+the existing engine bounds; this interface does not silently repartition paths
+or introduce a second workspace formula. Large jobs can submit explicit separate
+batches. There are no checkpoint trust receipts or implicit calibration claims.
+
+## Python process client for offline batches
+
+`kronos_ops.rust_client.forecast_rust` sends a whole JSON batch to one local
+`kronos-rs` invocation. This is useful when the caller needs the Rust executable
+without loading libtorch 2.11 into the Python process using torch 2.13, or when an
+offline job already stores inputs as JSON. It is not an in-process binding and
+does not replace `KronosPredictor` transparently.
+
+```python
+import json
+from pathlib import Path
+from kronos_ops.rust_client import forecast_rust
+
+request = json.loads(Path("request.json").read_text())  # combine independent series here
+result = forecast_rust(request, executable="rust/target/release/kronos-rs",
+                       model_dir="checkpoints/model", tokenizer_dir="checkpoints/tokenizer",
+                       device="cpu", timeout=300)
+Path("result.json").write_text(json.dumps(result))
+```
+
+Every call starts a process and loads checkpoints, **once for the entire batch**.
+For repeated interactive single-series forecasts, use a reused Python predictor
+unless a measured workload justifies this overhead. No latency gain is claimed.
+The client uses no shell, validates output identity/shapes/finiteness, limits wire
+sizes, and propagates native failures and timeouts. It issues no trust receipt.
+
+CI builds the real worker and requires its path with `--require-native-rust`;
+a missing executable is a failure, not a silently skipped test. Native tests
+exercise two-series batches, independent ordering, repeated calls, missing
+channels, malformed requests and both cache policies across a sliding window.
+Small stand-in workers separately test process failures and response validation.

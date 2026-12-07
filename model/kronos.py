@@ -6,6 +6,9 @@ import hashlib
 import inspect
 import json
 import secrets
+from pathlib import Path
+
+from kronos_ops.checkpoint_pairing import require_pair, bind_local_checkpoint_pairing
 
 from model.forecast import ForecastResult, COLUMNS
 
@@ -33,7 +36,15 @@ class _CheckpointConfigRequired:
                 f"{cls.__name__}: no usable config.json for {model_id!r} (settings not found: {', '.join(missing)}). "
                 "The checkpoint was not downloaded, the path is wrong, or it belongs to another class; "
                 "pass a directory that holds config.json and model.safetensors of this class.")
-        return super()._from_pretrained(model_id=model_id, **kwargs)
+        module = super()._from_pretrained(model_id=model_id, **kwargs)
+        if Path(model_id).is_dir():
+            bind_local_checkpoint_pairing(module, model_id,
+                                          kind="tokenizer" if cls.__name__ == "KronosTokenizer" else "model")
+        return module
+
+    def checkpoint_config(self):
+        """Return the settings used to construct this native checkpoint."""
+        return json.loads(json.dumps(self._checkpoint_config))
 
 
 class KronosTokenizer(_CheckpointConfigRequired, nn.Module, PyTorchModelHubMixin):
@@ -66,6 +77,24 @@ class KronosTokenizer(_CheckpointConfigRequired, nn.Module, PyTorchModelHubMixin
     def __init__(self, d_in, d_model, n_heads, ff_dim, n_enc_layers, n_dec_layers, ffn_dropout_p, attn_dropout_p, resid_dropout_p, s1_bits, s2_bits, beta, gamma0, gamma, zeta, group_size):
 
         super().__init__()
+        self._checkpoint_config = {
+            "d_in": d_in,
+            "d_model": d_model,
+            "n_heads": n_heads,
+            "ff_dim": ff_dim,
+            "n_enc_layers": n_enc_layers,
+            "n_dec_layers": n_dec_layers,
+            "ffn_dropout_p": ffn_dropout_p,
+            "attn_dropout_p": attn_dropout_p,
+            "resid_dropout_p": resid_dropout_p,
+            "s1_bits": s1_bits,
+            "s2_bits": s2_bits,
+            "beta": beta,
+            "gamma0": gamma0,
+            "gamma": gamma,
+            "zeta": zeta,
+            "group_size": group_size,
+        }
         self.d_in = d_in
         self.d_model = d_model
         self.n_heads = n_heads
@@ -226,6 +255,20 @@ class Kronos(_CheckpointConfigRequired, nn.Module, PyTorchModelHubMixin):
 
     def __init__(self, s1_bits, s2_bits, n_layers, d_model, n_heads, ff_dim, ffn_dropout_p, attn_dropout_p, resid_dropout_p, token_dropout_p, learn_te, timeframes=()):
         super().__init__()
+        self._checkpoint_config = {
+            "s1_bits": s1_bits,
+            "s2_bits": s2_bits,
+            "n_layers": n_layers,
+            "d_model": d_model,
+            "n_heads": n_heads,
+            "ff_dim": ff_dim,
+            "ffn_dropout_p": ffn_dropout_p,
+            "attn_dropout_p": attn_dropout_p,
+            "resid_dropout_p": resid_dropout_p,
+            "token_dropout_p": token_dropout_p,
+            "learn_te": learn_te,
+            "timeframes": [],
+        }
         self.s1_bits = s1_bits
         self.s2_bits = s2_bits
         self.n_layers = n_layers
@@ -274,6 +317,7 @@ class Kronos(_CheckpointConfigRequired, nn.Module, PyTorchModelHubMixin):
             len(TIMEFRAME_NAMES), self.d_model,
             _weight=reference.new_zeros(len(TIMEFRAME_NAMES), self.d_model))
         self.timeframes = names
+        self._checkpoint_config["timeframes"] = list(names)
         self.conditioning_identity = json.dumps(
             {"registry": dict(TIMEFRAME_IDS), "timeframes": list(names)},
             sort_keys=True, separators=(",", ":"))
@@ -361,7 +405,7 @@ class Kronos(_CheckpointConfigRequired, nn.Module, PyTorchModelHubMixin):
         s2_logits = self.head.cond_forward(x2)
         return s1_logits, s2_logits
 
-    def decode_s1(self, s1_ids, s2_ids, stamp=None, padding_mask=None):
+    def decode_s1(self, s1_ids, s2_ids, stamp=None, padding_mask=None, *, output_hidden_states=False):
         """
         Decodes only the s1 tokens.
 
@@ -375,21 +419,31 @@ class Kronos(_CheckpointConfigRequired, nn.Module, PyTorchModelHubMixin):
                 with canonical timeframe ID last for a conditioned model.
             padding_mask (torch.Tensor, optional): Mask for padding tokens. Shape: [batch_size, seq_len]. Defaults to None.
 
+            output_hidden_states (bool): Return each transformer block output before the final
+                RMSNorm as a third tuple element. Off by default.
+
         Returns:
             Tuple[torch.Tensor, torch.Tensor]:
                 - s1 logits: Logits for s1 token predictions. Shape: [batch_size, seq_len, s1_vocab_size]
                 - context: Context representation from the Transformer. Shape: [batch_size, seq_len, d_model]
         """
+        if not isinstance(output_hidden_states, bool):
+            raise ValueError("output_hidden_states must be boolean")
+        hidden_states = [] if output_hidden_states else None
         x = self.embedding([s1_ids, s2_ids])
         x = self._add_temporal_embedding(x, stamp)
         x = self.token_drop(x)
 
         for layer in self.transformer:
             x = layer(x, key_padding_mask=padding_mask)
+            if output_hidden_states:
+                hidden_states.append(x)
 
         x = self.norm(x)
 
         s1_logits = self.head(x)
+        if output_hidden_states:
+            return s1_logits, x, tuple(hidden_states)
         return s1_logits, x
 
     def decode_s2(self, context, s1_ids, padding_mask=None):
@@ -595,9 +649,50 @@ def max_forecast_batch(model, tokenizer, *, sample_count, max_context, history, 
     raise ValueError("A single series already exceeds the 1 GiB estimated workspace bound.")
 
 
+def _prepared_storage_bytes(generation):
+    """Count retained tensor allocations once, including full cache capacities."""
+    storages = {}
+    pending = [generation]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, torch.Tensor):
+            storage = value.untyped_storage()
+            key = (value.device, storage.data_ptr())
+            storages[key] = max(storages.get(key, 0), storage.nbytes())
+        elif isinstance(value, dict):
+            pending.extend(value.values())
+        elif isinstance(value, (tuple, list)):
+            pending.extend(value)
+    return sum(storages.values())
+
+
+def _fork_prefill(cache, sample_count):
+    """Copy only initialized prefix rows into a fresh request's capacity buffers."""
+    length = cache["length"]
+
+    def fork_projection(projected):
+        copied = {"length": projected["length"]}
+        for key in ("key", "value"):
+            old = projected[key]
+            expanded = old.new_empty(old.shape[0] * sample_count, *old.shape[1:])
+            expanded[:, :, :length] = old[:, :, :length].repeat_interleave(sample_count, dim=0)
+            copied[key] = expanded
+        return copied
+
+    result = {"length": length, "layers": [fork_projection(layer) for layer in cache["layers"]]}
+    old = cache["context"]
+    result["context"] = old.new_empty(old.shape[0] * sample_count, *old.shape[1:])
+    result["context"][:, :length] = old[:, :length].repeat_interleave(sample_count, dim=0)
+    if "dependency" in cache:
+        result["dependency"] = fork_projection(cache["dependency"])
+    if "timeframe_ids" in cache:
+        result["timeframe_ids"] = cache["timeframe_ids"].repeat_interleave(sample_count)
+    return result
+
+
 def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context, pred_len,
                               clip=5, T=1.0, top_k=0, top_p=0.99, sample_count=5,
-                              verbose=False, seed=None, use_cache=False):
+                              verbose=False, seed=None, use_cache=False, *, _prepared=None):
     """Return raw [B,N,H,F]; append-only KV caching is explicitly opt-in."""
     if x.ndim != 3 or x.shape[-1] != 6:
         raise ValueError("x must have shape [B,L,6].")
@@ -614,13 +709,16 @@ def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context
             raise ValueError("Context and forecast timeframe identities must match")
     if not np.isfinite(clip) or clip <= 0:
         raise ValueError("clip must be finite and positive.")
-    if forecast_workspace_bytes(model, tokenizer, batch=batch, sample_count=sample_count,
-                                max_context=max_context, history=history) > FORECAST_WORKSPACE_BOUND:
-        raise ValueError("Forecast request exceeds the 1 GiB estimated workspace bound.")
+    retained = 0 if _prepared is None else _prepared_storage_bytes(_prepared)
+    if (forecast_workspace_bytes(model, tokenizer, batch=batch, sample_count=sample_count,
+                                 max_context=max_context, history=history) + retained > FORECAST_WORKSPACE_BOUND):
+        detail = " (including retained prepared tensors)" if _prepared is not None else ""
+        raise ValueError(f"Forecast request{detail} exceeds the 1 GiB estimated workspace bound.")
     generator = torch.Generator(device=x.device if x.device.type != "mps" else "cpu").manual_seed(_request_seed(seed))
     with torch.no_grad():
         # Encoding and first prefill are identical across samples in eval mode.
-        pre, post = tokenizer.encode(x.clamp(-clip, clip), half=True)
+        pre, post = (tokenizer.encode(x.clamp(-clip, clip), half=True)
+                     if _prepared is None else _prepared["tokens"])
         initial_pre, initial_post = pre, post
         pre = pre.repeat_interleave(sample_count, dim=0)
         post = post.repeat_interleave(sample_count, dim=0)
@@ -636,27 +734,18 @@ def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context
             end = history + i
             start = max(0, end - max_context)
             if cached and i == 0:
-                logits, context, cache = model.decode_s1_cached(
-                    initial_pre[:, start:], initial_post[:, start:], x_stamp[:, start:],
-                    None, max_context)
-                if cached_s2:
-                    cache["dependency"] = model.prepare_s2_cache(context, None, max_context)
+                if _prepared is not None:
+                    logits, original_cache = _prepared["prefill"]
+                    cache = _fork_prefill(original_cache, sample_count)
+                else:
+                    logits, context, cache = model.decode_s1_cached(
+                        initial_pre[:, start:], initial_post[:, start:], x_stamp[:, start:],
+                        None, max_context)
+                    if cached_s2:
+                        cache["dependency"] = model.prepare_s2_cache(context, None, max_context)
+                    if sample_count > 1:
+                        cache = _fork_prefill(cache, sample_count)
                 logits = logits.repeat_interleave(sample_count, dim=0)
-                if sample_count > 1:
-                    if "timeframe_ids" in cache:
-                        cache["timeframe_ids"] = cache["timeframe_ids"].repeat_interleave(sample_count)
-                    length = cache["length"]
-                    old_context = cache["context"]
-                    expanded = old_context.new_empty(batch * sample_count, max_context, old_context.shape[-1])
-                    expanded[:, :length] = old_context[:, :length].repeat_interleave(sample_count, dim=0)
-                    cache["context"] = expanded
-                    projected_caches = cache["layers"] + ([cache["dependency"]] if cached_s2 else [])
-                    for layer_cache in projected_caches:
-                        for key in ("key", "value"):
-                            old = layer_cache[key]
-                            expanded = old.new_empty(batch * sample_count, *old.shape[1:])
-                            expanded[:, :, :length] = old[:, :, :length].repeat_interleave(sample_count, dim=0)
-                            layer_cache[key] = expanded
                 context = cache["context"][:, :cache["length"]]
             elif cached and end <= max_context:
                 logits, context, cache = model.decode_s1_cached(
@@ -707,6 +796,7 @@ def calc_time_stamps(x_timestamp):
 class KronosPredictor:
 
     def __init__(self, model, tokenizer, device=None, max_context=512, clip=5):
+        require_pair(model, tokenizer)
         self.tokenizer = tokenizer
         self.model = model
         _validate_request(1, 1, 1, 1, max_context, 1.0, 0, 1.0)
@@ -747,7 +837,7 @@ class KronosPredictor:
         self._pinned_checkpoints = None
 
     def generate(self, x, x_stamp, y_stamp, pred_len, T, top_k, top_p, sample_count, verbose,
-                 seed=None, use_cache=False):
+                 seed=None, use_cache=False, *, _prepared=None):
         """Generate paths from five-column legacy or six-column conditioned stamps."""
         shape = np.shape(x)
         if len(shape) != 3 or shape[-1] != 6:
@@ -760,7 +850,8 @@ class KronosPredictor:
         arrays = [np.asarray(a, dtype=np.float32) for a in (x, x_stamp, y_stamp)]
         if any(not np.isfinite(a).all() for a in arrays):
             raise ValueError("Inference input must be finite.")
-        x_tensor, x_stamp_tensor, y_stamp_tensor = [torch.from_numpy(a).to(self.device) for a in arrays]
+        x_tensor, x_stamp_tensor, y_stamp_tensor = ([torch.from_numpy(a).to(self.device) for a in arrays]
+            if _prepared is None else _prepared["tensors"])
         training_modes = [(module, module.training)
                           for root in (self.tokenizer, self.model) for module in root.modules()]
         try:
@@ -769,7 +860,46 @@ class KronosPredictor:
             return auto_regressive_inference(
                 self.tokenizer, self.model, x_tensor, x_stamp_tensor, y_stamp_tensor,
                 self.max_context, pred_len, self.clip, T, top_k, top_p, sample_count, verbose,
-                seed=seed, use_cache=use_cache)
+                seed=seed, use_cache=use_cache, **({} if _prepared is None else {"_prepared": _prepared}))
+        finally:
+            for module, training in training_modes:
+                module.training = training
+
+    def prepare(self, df, x_timestamp, y_timestamp, pred_len, *, use_cache=False,
+                provenance=None, timeframe=None):
+        """Snapshot an input for repeated draws over unchanged native weights/settings."""
+        return self.prepare_batch([df], [x_timestamp], [y_timestamp], pred_len,
+                                  use_cache=use_cache, provenance=provenance,
+                                  timeframes=None if timeframe is None else [timeframe])
+
+    def prepare_batch(self, df_list, x_timestamp_list, y_timestamp_list, pred_len, *,
+                      use_cache=False, provenance=None, timeframes=None):
+        """Reuse validation/encoding and optional prefill; no model is copied or locked."""
+        from model.prepared import PreparedForecast
+        return PreparedForecast(self, df_list, x_timestamp_list, y_timestamp_list, pred_len,
+                                use_cache=use_cache, provenance=provenance, timeframes=timeframes)
+
+    def _prepare_generation(self, inputs, use_cache):
+        """Retain tokenizer output and optional cache prefill for an exact input."""
+        batch, history, _ = inputs["x"].shape
+        if forecast_workspace_bytes(self.model, self.tokenizer, batch=batch, sample_count=1,
+                                    max_context=self.max_context, history=history) > FORECAST_WORKSPACE_BOUND:
+            raise ValueError("Forecast request exceeds the 1 GiB estimated workspace bound.")
+        tensors = [torch.from_numpy(inputs[key]).to(self.device) for key in ("x", "x_stamp", "y_stamp")]
+        x, xs, _ = tensors
+        training_modes = [(module, module.training)
+                          for root in (self.tokenizer, self.model) for module in root.modules()]
+        try:
+            self.tokenizer.eval()
+            self.model.eval()
+            with torch.no_grad():
+                tokens = self.tokenizer.encode(x.clamp(-self.clip, self.clip), half=True)
+                result = {"tensors": tensors, "tokens": tokens}
+                if use_cache:
+                    logits, context, cache = self.model.decode_s1_cached(*tokens, xs, None, self.max_context)
+                    cache["dependency"] = self.model.prepare_s2_cache(context, None, self.max_context)
+                    result["prefill"] = logits, cache
+                return result
         finally:
             for module, training in training_modes:
                 module.training = training
@@ -820,10 +950,39 @@ class KronosPredictor:
                                    top_p, sample_count, verbose, seed, use_cache, provenance,
                                    None if timeframe is None else [timeframe])
 
+    def _normalize_history(self, values):
+        """Normalize one OHLCVA history using exactly the rows consumed by forecasting.
+
+        Return float32 values, mean, population std, unclipped and clipped values.
+        Internal diagnostics use this same path instead of duplicating the recipe.
+        """
+        values = np.asarray(values)
+        if values.ndim != 2 or values.shape[1] != len(COLUMNS) or not len(values):
+            raise ValueError("History must be nonempty [length, 6] OHLCVA values.")
+        with np.errstate(over="ignore", invalid="ignore"):
+            x = values[-self.max_context:].astype(np.float32)
+            if not np.isfinite(x).all():
+                raise ValueError("Input values exceed float32 inference range.")
+            mean, std = x.mean(axis=0), x.std(axis=0)
+            normalized = (x - mean) / (std + 1e-5)
+        if not all(np.isfinite(value).all() for value in (mean, std, normalized)):
+            raise ValueError("History normalization exceeds finite float32 range.")
+        return x, mean, std, normalized, np.clip(normalized, -self.clip, self.clip)
+
     def forecast_batch(self, df_list, x_timestamp_list, y_timestamp_list, pred_len,
                        T=1.0, top_k=0, top_p=0.9, sample_count=1, verbose=True,
                        seed=None, use_cache=False, provenance=None, timeframes=None):
         """Forecast [B,N,H,F] paths as a ForecastResult; conditioned models require one timeframe per series."""
+        if not isinstance(use_cache, bool):
+            raise ValueError("use_cache must be boolean.")
+        seed = _request_seed(seed)
+        inputs = self._prepare_forecast_inputs(df_list, x_timestamp_list, y_timestamp_list, pred_len,
+                                              T, top_k, top_p, sample_count, provenance, timeframes)
+        return self._forecast_prepared(inputs, T, top_k, top_p, sample_count, verbose, seed, use_cache)
+
+    def _prepare_forecast_inputs(self, df_list, x_timestamp_list, y_timestamp_list, pred_len,
+                                T=1.0, top_k=0, top_p=0.9, sample_count=1, provenance=None, timeframes=None):
+        """Validate and snapshot only the input-dependent part of a forecast."""
         if not all(isinstance(v, (list, tuple)) for v in (df_list, x_timestamp_list, y_timestamp_list)):
             raise ValueError("df_list, x_timestamp_list, y_timestamp_list must be list or tuple types.")
         if not (len(df_list) == len(x_timestamp_list) == len(y_timestamp_list)) or not df_list:
@@ -838,9 +997,6 @@ class KronosPredictor:
                     raise ValueError(f"Timeframe {name!r} is not supported by this conditioned model")
         elif timeframes is not None:
             raise ValueError("Legacy model does not accept timeframe conditioning")
-        if not isinstance(use_cache, bool):
-            raise ValueError("use_cache must be boolean.")
-        seed = _request_seed(seed)
         declared = {} if provenance is None else provenance
         if not isinstance(declared, dict):
             raise ValueError("provenance must be a JSON-safe dictionary.")
@@ -882,11 +1038,7 @@ class KronosPredictor:
             source_values = df[list(COLUMNS)].to_numpy(dtype=np.float64)
             if not np.isfinite(source_values).all():
                 raise ValueError("Input DataFrame contains NaN or infinite price/volume values.")
-            x = source_values.astype(np.float32)
-            if not np.isfinite(x).all():
-                raise ValueError("Input values exceed float32 inference range.")
-            mean, std = x.mean(axis=0), x.std(axis=0)
-            norm = np.clip((x - mean) / (std + 1e-5), -self.clip, self.clip)
+            x, mean, std, _, norm = self._normalize_history(source_values)
             normalization = {"mean": mean.tolist(), "std": std.tolist(), "epsilon": 1e-5,
                              "clip": self.clip, "dtype": "float32", "ddof": 0}
             history_iso, future_iso = [t.isoformat() for t in xt], [t.isoformat() for t in yt]
@@ -914,15 +1066,27 @@ class KronosPredictor:
             ys_list.append(future_stamp.to_numpy(dtype=np.float32))
             means.append(mean)
             stds.append(std)
-            timestamps.append(yt)
-        identities = self._pinned_checkpoints or {"model": self._checkpoint_identity(self.model),
-                                                  "tokenizer": self._checkpoint_identity(self.tokenizer)}
-        paths = self.generate(np.stack(x_list), np.stack(xs_list), np.stack(ys_list), pred_len,
-                              T, top_k, top_p, sample_count, verbose, seed, use_cache)
-        raw = paths * (np.stack(stds)[:, None, None, :] + 1e-5) + np.stack(means)[:, None, None, :]
+            timestamps.append(yt.copy(deep=True))
+        return {"x": np.stack(x_list), "x_stamp": np.stack(xs_list), "y_stamp": np.stack(ys_list),
+                "means": np.stack(means), "stds": np.stack(stds), "timestamps": tuple(timestamps),
+                "series": series, "declared": declared, "timeframes": None if timeframes is None else tuple(timeframes),
+                "pred_len": pred_len}
+
+    def _forecast_prepared(self, inputs, T, top_k, top_p, sample_count, verbose, seed, use_cache, *, generation=None, identities=None):
+        """Forecast one validated input snapshot, optionally reusing an input encoding."""
+        pred_len = inputs["pred_len"]
+        batch, history, _ = inputs["x"].shape
+        _validate_request(batch, history, pred_len, sample_count, self.max_context, T, top_k, top_p)
+        seed = _request_seed(seed)
+        identities = identities or self._pinned_checkpoints or {"model": self._checkpoint_identity(self.model),
+                                                               "tokenizer": self._checkpoint_identity(self.tokenizer)}
+        paths = self.generate(inputs["x"], inputs["x_stamp"], inputs["y_stamp"], pred_len,
+                              T, top_k, top_p, sample_count, verbose, seed, use_cache, **({} if generation is None else {"_prepared": generation}))
+        raw = paths * (inputs["stds"][:, None, None, :] + 1e-5) + inputs["means"][:, None, None, :]
         cached = use_cache and bool(getattr(self.model, "supports_kv_cache", False))
+        declared = inputs["declared"]
         metadata = {
-            "series": series, "checkpoints": identities, "declared_provenance": declared,
+            "series": inputs["series"], "checkpoints": identities, "declared_provenance": declared,
             "calendar": declared.get("calendar", "unknown"),
             "instrument": declared.get("instrument", "unknown"),
             "calendar_instrument_source": "caller-declared, not verified",
@@ -940,11 +1104,13 @@ class KronosPredictor:
             "raw_quantiles": "uncalibrated",
             "repair": "per-path high=max(high,open,close); low=min(low,open,close); volume/amount=max(value,0)",
         }
+        supported = getattr(self.model, "timeframes", ())
         if supported:
             metadata["conditioning"] = {
                 "kind": "additive_timeframe_embedding", "registry": dict(TIMEFRAME_IDS),
-                "supported_timeframes": list(supported), "timeframes": list(timeframes),
+                "supported_timeframes": list(supported), "timeframes": list(inputs["timeframes"]),
                 "joint_context_fusion": False,
             }
-        return ForecastResult(raw, enforce_ohlc_invariants(raw), tuple(timestamps), metadata)
+        timestamps = tuple(index.copy(deep=True) for index in inputs["timestamps"])
+        return ForecastResult(raw, enforce_ohlc_invariants(raw), timestamps, metadata)
 
