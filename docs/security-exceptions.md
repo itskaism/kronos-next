@@ -12,9 +12,9 @@ importing the project package. Any new advisory still fails the audit job.
 `--ignore-vuln` flags, so any advisory against a locked dependency fails the
 audit job outright. This is the intended steady state, not a gap.
 
-## Current dependency baseline (2026-12-06)
+## Current dependency baseline (2026-12-07)
 
-Python 3.11–3.12 is supported. The patched Pillow and filelock releases require
+Python 3.11–3.13 is supported. The patched Pillow and filelock releases require
 Python 3.11 or newer; Python 3.10 is no longer part of the runtime or CI contract.
 The lock pins certifi `2026.10.23`, filelock `4.3.0`, fsspec `2026.9.0`,
 Pillow `13.0.0`, setuptools `84.2.1`, urllib3 `2.8.0`, and optional ONNX `1.22.0`.
@@ -23,8 +23,8 @@ These upgrades replace vulnerable versions without adding advisory exceptions.
 Dependency auditing includes every declared extra, not only the base runtime.
 The auditor runs on the matrix interpreter, and Bandit runs on Python 3.11;
 an unsupported host Python must not silently change the audit configuration.
-Local strict audits of both supported interpreter exports reported no known
-vulnerabilities. This is an advisory-database result, not a proof of absence
+The locked and direct-minimum environments are audited for every supported
+interpreter in CI. This is an advisory-database result, not a proof of absence
 of vulnerabilities or permission to load untrusted models.
 
 ## Retired exceptions

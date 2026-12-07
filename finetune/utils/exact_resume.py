@@ -14,6 +14,7 @@ import random
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import torch
 import torch.distributed as dist
 
@@ -135,6 +136,12 @@ class ExactResume:
                                      'visible_cuda_devices': torch.cuda.device_count() if device.type == 'cuda' else 0,
                                      'cudnn_deterministic': torch.backends.cudnn.deterministic,
                                      'tf32': torch.backends.cuda.matmul.allow_tf32}}
+        # Keep legacy NumPy-1 resume identities byte-for-byte unchanged. Python
+        # 3.13 uses the new NumPy-2 preprocessing stack, whose promotion rules can
+        # differ, so its runs must bind that stack rather than resume across it.
+        if int(np.__version__.split('.')[0]) >= 2:
+            self.identity['runtime']['numpy'] = np.__version__
+            self.identity['runtime']['pandas'] = pd.__version__
         # JSON normalization also rejects unsupported config values and NaN.
         self.identity = json.loads(json.dumps(self.identity, sort_keys=True, allow_nan=False))
         self.identity_hash = json_digest(self.identity)

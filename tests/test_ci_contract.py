@@ -17,6 +17,7 @@ REQUIRED_JOBS = {
     "package-smoke",
     "quality-security",
     "dependency-audit",
+    "lowest-dependencies",
 }
 PINNED_ACTION = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 APPROVED_ACTIONS = {
@@ -79,6 +80,21 @@ def test_offline_ci_is_full_cross_version_and_socket_blocked():
         'pytest -m "not checkpoint and not package" --disable-socket' in commands
     )
     assert "focused" not in commands.lower()
+
+
+def test_locked_and_lowest_jobs_cover_the_supported_python_range():
+    jobs = _workflow()["jobs"]
+    versions = {"3.11", "3.12", "3.13"}
+    for name in ("offline-tests", "package-smoke", "dependency-audit", "lowest-dependencies"):
+        assert set(jobs[name]["strategy"]["matrix"]["python-version"]) == versions
+    assert set(jobs["checkpoint-regression"]["strategy"]["matrix"]["python-version"]) == {"3.11", "3.13"}
+    minimums = " ".join(_commands(jobs["lowest-dependencies"]).split())
+    assert "uv pip compile pyproject.toml --all-extras" in minimums
+    assert "--resolution lowest-direct --generate-hashes" in minimums
+    assert "--require-hashes" in minimums
+    assert "pip-audit" in minimums and "--strict" in minimums
+    assert 'pytest -m "not checkpoint and not package" --disable-socket' in minimums
+    assert "scripts/run_network_isolated.py" in minimums
 
 
 def test_offline_suite_runs_on_xdist_workers_and_gates_stay_serial() -> None:

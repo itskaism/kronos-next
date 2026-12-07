@@ -7,20 +7,22 @@ name = "kronos-next"
 version = "0.1.0"
 description = "Community-maintained continuation of Kronos, a foundation model for financial K-line (candlestick) forecasting"
 readme = "README.md"
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.11,<3.14"
 dependencies = [
-  "numpy==1.26.4",
-  "pandas==2.2.2",
+  "numpy==1.26.4; python_version < '3.13'",
+  "numpy==2.3.5; python_version >= '3.13'",
+  "pandas==2.2.2; python_version < '3.13'",
+  "pandas==2.3.3; python_version >= '3.13'",
   "torch==2.13.0",
-  "einops==0.8.1",
+  "einops>=0.8.1,<0.9",
   "huggingface_hub==0.33.1",
-  "certifi==2026.10.23",
-  "filelock==4.3.0",
-  "fsspec==2026.9.0",
-  "idna==3.18",
-  "PyYAML==6.0.3",
-  "tqdm==4.67.1",
-  "urllib3==2.8.0",
+  "certifi>=2026.10.23,<2027",
+  "filelock>=4.3.0,<5",
+  "fsspec>=2026.9.0,<2027",
+  "idna>=3.18,<4",
+  "PyYAML>=6.0.3,<7",
+  "tqdm>=4.67.1,<5",
+  "urllib3>=2.8.0,<3",
   "safetensors==0.6.2",
 ]
 
