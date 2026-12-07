@@ -77,29 +77,26 @@ changes the time on the GPU (both measured below). Caching the keys and values o
 layer as well made no difference on the GPU and shortened the cached CPU forecast (see Benchmark).
 Fusing the rotary step and CUDA graphs are the next candidates.
 
-## Known dependency advisories
+## Disabled archive dependency
 
-`tch` 0.24.0 depends on `zip` 0.6.6, and `zip`'s default features bring in `zstd-safe` 5.0.2.
-The RustSec database lists seven advisories for them:
+`tch`/`torch-sys` 0.24.0 unconditionally depend on the old ZIP API. This workspace
+patches that dependency to the original, dependency-free [`zip-disabled`](zip-disabled/README.md)
+compatibility crate. It rejects archive operations without parsing, decompressing,
+extracting or writing archive bytes. Upstream `zip` 0.6.6, `zstd-safe` 5.0.2 and
+all of their compression/encryption dependencies are absent from the lockfile;
+`deny.toml` contains no advisory exceptions (issue #19). `serde_json` is at least
+1.0.157, fixing RUSTSEC-2026-0649 and RUSTSEC-2026-0650 found by the fresh audit.
 
-| Crate | Advisory | GitHub alias |
-|---|---|---|
-| `zip` 0.6.6 | RUSTSEC-2026-0367 | GHSA-vv5m-jxxh-4627 |
-| `zip` 0.6.6 | RUSTSEC-2026-0368 | GHSA-4v9h-p7m9-rh26 |
-| `zip` 0.6.6 | RUSTSEC-2026-0369 | GHSA-4684-h2q9-2vcp |
-| `zip` 0.6.6 | RUSTSEC-2026-0429 | GHSA-q7v9-x93c-xqv3 |
-| `zip` 0.6.6 | RUSTSEC-2026-0545 | GHSA-8hxf-qr8p-62x4 |
-| `zip` 0.6.6 | RUSTSEC-2026-0548 | GHSA-m665-v7pm-7grj |
-| `zstd-safe` 5.0.2 | RUSTSEC-2026-0403 | none |
+The engine's `config.json`/`model.safetensors` inputs and libtorch version are
+unchanged. tch's NPZ functions and automatic `download-libtorch` extraction are
+unsupported; provide libtorch separately as below. The upstream empty-list NPZ
+writer may create an empty file and return success without any archive operation;
+that is not a ZIP/NPZ file. NPY support is unaffected.
 
-`tch` uses `zip` only to read and write `.npz` archives (`tensor/npy.rs`), and `torch-sys` uses it
-only to unpack a libtorch download behind the `download-libtorch` feature, which this workspace
-does not enable. `kronos-engine` and `kronos-rs` never open a zip archive: they read
-`config.json`, `model.safetensors` and a CSV. The advisories therefore do not apply to what this
-engine parses, but the vulnerable code is linked. A program that calls `tch`'s `.npz` functions
-itself on untrusted files is exposed. CI accepts exactly these seven in `rust/deny.toml` and fails
-on any other. The dependency goes away when the engine moves to a `tch` release built on a fixed
-`zip`.
+CI checks the resolved dependency graph, audits it, tests fail-closed archive
+operations and exercises real safetensors checkpoints and forecast parity. This
+local compatibility layer is temporary until upstream makes NPZ optional or uses
+a suitable dependency; it is not a renamed copy or an advisory suppression.
 
 ## Build
 
