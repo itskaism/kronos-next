@@ -2,8 +2,6 @@ import os
 import sys
 import json
 import time
-import random
-import numpy as np
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
@@ -19,6 +17,7 @@ sys.path.append("../")
 from model import KronosTokenizer
 from finetune.utils.training_utils import (
     ValidationSampler, validation_mean, masked_reconstruction_loss, accumulating_microbatches, get_model_size,
+    seed_libraries, format_time,
 )
 from finetune.utils.exact_resume import ExactResume, add_recovery_arguments, apply_recovery_arguments
 try:
@@ -31,18 +30,8 @@ from finetune_csv.multitimeframe import EPOCH_SEED_STRIDE
 
 
 def set_seed(seed: int, rank: int = 0):
-    actual_seed = seed
-    random.seed(actual_seed)
-    np.random.seed(actual_seed)
-    torch.manual_seed(actual_seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(actual_seed)
-        torch.backends.cudnn.deterministic = True
-        torch.backends.cudnn.benchmark = False
-
-
-def format_time(seconds: float) -> str:
-    return str(datetime.timedelta(seconds=int(seconds)))
+    # CSV historically uses the same base seed on every rank; keep that policy.
+    seed_libraries(seed)
 
 
 def setup_logging(exp_name: str, log_dir: str, rank: int = 0) -> logging.Logger:

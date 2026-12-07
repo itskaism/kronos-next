@@ -124,12 +124,16 @@ def set_seed(seed: int, rank: int = 0):
         rank (int): The process rank, used to ensure different processes have
                     different seeds, which can be important for data loading.
     """
-    actual_seed = seed + rank
-    random.seed(actual_seed)
-    np.random.seed(actual_seed)
-    torch.manual_seed(actual_seed)
+    seed_libraries(seed + rank)
+
+
+def seed_libraries(seed: int):
+    """Seed Python, NumPy and PyTorch, retaining the trainers' CUDA determinism policy."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
     if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(actual_seed)
+        torch.cuda.manual_seed_all(seed)
         # The two lines below can impact performance, so they are often
         # reserved for final experiments where reproducibility is critical.
         torch.backends.cudnn.deterministic = True
