@@ -109,4 +109,3 @@ def test_collection_refuses_mixed_or_incomplete_stream(predictor, request_inputs
         chunks[1] = replace(chunks[1], request_seed=123)
     with pytest.raises((ValueError, RuntimeError)):
         collect_forecast_chunks(chunks)
-
