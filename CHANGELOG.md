@@ -35,6 +35,7 @@ repository.
 - A runnable weekly EUR/USD and Brent research pilot compares frozen features with technical features and the last observed price on the same forecast origins.
 
 - Pool explicitly declared CSV instruments in both trainers with per-symbol windows, normalization and complete source identity checks.
+- Both CSV trainers accept exact training-window quotas and replay caps per pooled instrument without changing the validation cohort.
 
 - Share training DataLoader and sampler construction between the CSV and Qlib pipelines while preserving batch, seed and validation ownership rules.
 

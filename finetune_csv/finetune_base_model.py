@@ -211,6 +211,12 @@ class CustomKlineDataset(Dataset):
         else:
             start_idx = idx % (max_start + 1)
         
+        return self.window_at(start_idx, padding)
+
+    def window_at(self, start_idx, padding=False):
+        """Read a complete window at an already selected chronological start."""
+        if not 0 <= start_idx < self.n_samples:
+            raise IndexError("window start outside this split")
         end_idx = start_idx + self.window
         
         x = self._features[start_idx:end_idx]

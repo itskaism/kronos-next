@@ -54,6 +54,8 @@ def training_data_loaders(train_dataset, val_dataset, *, batch_size, seed, num_w
     ``ValidationSampler``. The caller chooses whether validation is distributed;
     single-process CSV validation historically uses no sampler.
     """
+    if getattr(train_dataset, "sampling_report", None) is not None and len(train_dataset) % (batch_size * world_size):
+        raise ValueError("total training quota must be divisible by batch_size * world_size; no tail may be dropped")
     train_sampler = DistributedSampler(train_dataset, num_replicas=world_size, rank=rank,
                                        shuffle=True, seed=seed, drop_last=True)
     val_sampler = ValidationSampler(val_dataset, num_replicas=world_size, rank=rank) if distributed_validation else None

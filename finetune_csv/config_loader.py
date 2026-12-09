@@ -162,6 +162,11 @@ class CustomFinetuneConfig:
             if self.data_path is not None or self.data_contract is not None:
                 raise ValueError("Use data.sources or data_path/contract, not both")
             self.data_sources = validate_sources(data_config['sources'])
+        if 'pool_sampling' in data_config:
+            from finetune_csv.pooled_dataset import validate_pool_sampling
+            if not hasattr(self, 'data_sources'):
+                raise ValueError("pool_sampling requires data.sources")
+            self.pool_sampling = validate_pool_sampling(data_config['pool_sampling'], self.data_sources)
         self.lookback_window = data_config.get('lookback_window', 463)
         self.predict_window = data_config.get('predict_window', 48)
         self.max_context = data_config.get('max_context', 512)
@@ -277,6 +282,7 @@ class CustomFinetuneConfig:
         return {
             'data_path': self.data_path,
             **({'data_sources': self.data_sources} if hasattr(self, 'data_sources') else {}),
+            **({'pool_sampling': self.pool_sampling} if hasattr(self, 'pool_sampling') else {}),
             'data_contract': self.data_contract,
             'lookback_window': self.lookback_window,
             'predict_window': self.predict_window,
@@ -313,6 +319,7 @@ class CustomFinetuneConfig:
         return {
             'data_path': self.data_path,
             **({'data_sources': self.data_sources} if hasattr(self, 'data_sources') else {}),
+            **({'pool_sampling': self.pool_sampling} if hasattr(self, 'pool_sampling') else {}),
             'data_contract': self.data_contract,
             'lookback_window': self.lookback_window,
             'predict_window': self.predict_window,

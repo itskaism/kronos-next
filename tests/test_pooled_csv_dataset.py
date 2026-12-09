@@ -128,3 +128,52 @@ def test_resume_binds_every_source_and_preserves_single_file_identity(tmp_path, 
         stream.write("\n")
     with pytest.raises(ValueError, match="content changed"):
         recovery(tmp_path, pool)
+
+
+def test_fixed_quota_epoch_uses_the_reported_actual_windows(tmp_path, sources):
+    from collections import Counter
+    from finetune.utils.training_utils import training_data_loaders
+    from finetune_csv.multitimeframe import EPOCH_SEED_STRIDE
+
+    names = [s['contract']['instrument'] for s in sources]
+    policy = {'windows_per_instrument': dict(zip(names, [4, 16])), 'max_replays_per_window': 2}
+    pool = PooledKlineDataset(sources, data_type='train', pool_sampling=policy, **OPTIONS)
+    val = PooledKlineDataset(sources, data_type='val', **OPTIONS)
+    assert val.cohort_identity == PooledKlineDataset(sources, data_type='val', pool_sampling=policy, **OPTIONS).cohort_identity
+    def key(sample):
+        return tuple(t.numpy().tobytes() for t in sample[:2])
+    owners = {key(child.window_at(j)): name for name, child in zip(names, pool.datasets) for j in range(len(child))}
+    def observed(epoch):
+        pool.set_epoch_seed(epoch * EPOCH_SEED_STRIDE)
+        result = Counter()
+        for rank in range(2):
+            loader, _, sampler, _ = training_data_loaders(pool, val, batch_size=2, world_size=2, rank=rank, seed=7, num_workers=0)
+            sampler.set_epoch(epoch)
+            for features, stamps, _ in loader:
+                result.update(key((x, t)) for x, t in zip(features, stamps))
+        return result
+    first = observed(0)
+    assert observed(1) != first and observed(0) == first
+    for n in names:
+        counts = [v for k, v in first.items() if owners[k] == n]
+        assert sum(counts) == policy['windows_per_instrument'][n]
+        assert len(counts) == pool.sampling_report[n]['unique'] and max(counts) <= 2
+        assert sum(counts) - len(counts) == pool.sampling_report[n]['replays']
+    altered = dict(policy, max_replays_per_window=3)
+    assert pool.cohort_identity != PooledKlineDataset(sources, data_type='train', pool_sampling=altered, **OPTIONS).cohort_identity
+    with pytest.raises(ValueError, match='divisible'):
+        training_data_loaders(pool, val, batch_size=3, world_size=2, seed=7, num_workers=0)
+    with pytest.raises(ValueError, match='replay limit'):
+        PooledKlineDataset(sources, data_type='train', pool_sampling=dict(policy, max_replays_per_window=1), **OPTIONS)
+
+
+@pytest.mark.parametrize('stage', ['predictor', 'tokenizer'])
+def test_configured_trainer_observes_pool_budget(tmp_path, sources, stage):
+    from finetune_csv import finetune_base_model, finetune_tokenizer
+    names = [s['contract']['instrument'] for s in sources]
+    policy = {'windows_per_instrument': dict(zip(names, [2, 4])), 'max_replays_per_window': 1}
+    cfg = CustomFinetuneConfig(str(config_file(tmp_path, sources, pool_sampling=policy)))
+    trainer = finetune_base_model if stage == 'predictor' else finetune_tokenizer
+    train, valid, *_ = trainer.create_dataloaders(cfg)
+    assert sum(len(x) for x, _, _ in train) == 6
+    assert valid.dataset.sampling_report is None
