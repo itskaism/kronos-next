@@ -44,6 +44,8 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [As-of multi-resolution context](research/asof-context.md): completed-bar history alignment with observed availability masks.
+
 Dated measurements by the maintainers. The evidence files they cite are local
 and not distributed.
 

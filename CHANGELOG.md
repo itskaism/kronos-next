@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Experimental as-of multi-resolution context assembly with explicit delayed and missing feature masks.
+
 - `scripts/gpu_preflight.py` checks the requested GPU count and verifies a CUDA matrix multiplication on every visible device. The accompanying Vast.ai rental guide has not been tested on a rented host ([#66](https://github.com/itskaism/kronos-next/issues/66)).
 - `kronos-forecast` runs a real forecast on an existing NVIDIA GPU with no provider setup. Start with synthetic bars or supply your own CSV and forecast schedule.
 - Score empirical forecast distributions in Rust against aligned observations. A [weekly benchmark](docs/README.md#frozen-weekly-price-pilot) reports the same CRPS and interval metrics for EUR/USD and Brent baselines.
