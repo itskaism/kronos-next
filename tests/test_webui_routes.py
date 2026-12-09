@@ -3,6 +3,7 @@
 import importlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -87,6 +88,35 @@ def web(tmp_path, monkeypatch):
                 "start_date": "2024-01-01T00:00:00",
             },
         )
+
+
+@pytest.mark.skipif(not os.environ.get('KRONOS_TEST_NATIVE_WEB'), reason='requires released weights and native wheel')
+def test_native_registered_web_load_predict_and_receipt(web, monkeypatch):
+    from webui import native_forecast
+    from kronos_ops.native_engine import NativeForecastEngine
+    monkeypatch.setenv('KRONOS_WEB_FORECAST_BACKEND', 'native')
+    key = os.environ.get('KRONOS_NATIVE_WEB_KEY', 'kronos-small')
+    device = os.environ.get('KRONOS_TEST_NATIVE_DEVICE', 'cpu')
+    if root := os.environ.get('KRONOS_WEB_TEST_SNAPSHOT'):
+        def verified_snapshot(*, repo_id, revision, allow_patterns):
+            assert revision == web_app.PINNED_HUB_REVISIONS[repo_id]
+            return Path(root) / ('tokenizer' if 'Tokenizer' in repo_id else 'checkpoint')
+        monkeypatch.setattr(native_forecast, 'snapshot_download', verified_snapshot)
+    body = {'model_key': key, 'device': device}
+    loaded = web.client.post('/api/load-model', json=body)
+    assert loaded.status_code == 200, loaded.json
+    status = web.client.get('/api/model-status').json
+    assert status['current_model'] == {'name': 'NativeForecastEngine', 'device': device}
+    assert status['checkpoint_identity']['model']['repo_id'] == web_app.AVAILABLE_MODELS[key]['model_id']
+    pred = web.client.post('/api/predict', json={**web.request, 'model_key': key})
+    assert pred.status_code == 200, pred.json
+    saved = ForecastReceiptStore(web.results_dir).load(pred.json['receipt_id'])
+    meta = saved['forecast']['metadata']
+    assert meta['backend'] == 'native_libtorch' and meta['sampling']['generator'] == 'native_splitmix64_inverse_cdf'
+    assert saved['actual_data'] == pred.json['actual_data'] and saved['forecast'] == pred.json['forecast']
+    monkeypatch.setattr(NativeForecastEngine, 'loaded_files', property(lambda self: {}))
+    denied = web.client.post('/api/load-model', json=body)
+    assert denied.status_code == 500 and web.client.get('/api/model-status').json == status
 
 
 def _reject_nonfinite(value):

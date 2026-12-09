@@ -11,6 +11,9 @@ on:
       - "model/**"
       - "kronos_ops/rust_client.py"
       - "kronos_ops/native_engine.py"
+      - "webui/native_forecast.py"
+      - "webui/app.py"
+      - "tests/test_webui_routes.py"
       - "tests/test_rust_process_client.py"
       - "tests/conftest.py"
       - "scripts/run_network_isolated.py"
@@ -24,6 +27,9 @@ on:
       - "model/**"
       - "kronos_ops/rust_client.py"
       - "kronos_ops/native_engine.py"
+      - "webui/native_forecast.py"
+      - "webui/app.py"
+      - "tests/test_webui_routes.py"
       - "tests/test_rust_process_client.py"
       - "tests/conftest.py"
       - "scripts/run_network_isolated.py"
@@ -173,7 +179,7 @@ jobs:
           cache-dependency-glob: uv.lock
           cache-suffix: rust-parity-3.12-${{ github.event_name }}
       - name: Recreate the locked environment
-        run: uv sync --python 3.12 --frozen --extra dev
+        run: uv sync --python 3.12 --frozen --extra dev --extra webui
       - name: Verify checkpoint and tokenizer evidence
         run: >-
           .venv/bin/python scripts/verify_checkpoint_manifest.py
@@ -214,3 +220,7 @@ jobs:
           ln -s "$PWD/rust/target/release/lib_kronos_native.so" "$RUNNER_TEMP/_kronos_native.so"
           PYTHONPATH="$RUNNER_TEMP:$PWD" .venv/bin/python scripts/run_network_isolated.py -- \
             .venv/bin/python -m pytest tests/test_rust_process_client.py -k resident --disable-socket -vv
+          PYTHONPATH="$RUNNER_TEMP:$PWD" KRONOS_TEST_NATIVE_WEB=1 \
+          KRONOS_WEB_TEST_SNAPSHOT="$RUNNER_TEMP/checkpoint-snapshot" \
+            .venv/bin/python scripts/run_network_isolated.py -- \
+            .venv/bin/python -m pytest tests/test_webui_routes.py -k native_registered_web --disable-socket -vv

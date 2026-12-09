@@ -534,3 +534,15 @@ the JSON batch and quantile integration, on one NVIDIA GeForce RTX 4090 (driver
 13.0): all four parity tests, including the CUDA H1/M5 synthetic conditioned
 components and greedy/sampled forecasts with the cache on and off. That is
 numerical compatibility on synthetic weights, not evidence of forecast quality.
+
+### Use the native binding from the Web UI
+
+Install the matching native wheel and set `KRONOS_WEB_FORECAST_BACKEND=native`
+in the server environment before starting the usual web app. No request can
+select a filesystem path or override the operator's backend. Model loading
+uses the released mini/small/base pair at its pinned Hub revisions and compares
+the decoded bytes against the checked-in config and weights hashes. CPU and
+CUDA device zero are supported. The existing predict, receipt and replay APIs
+remain in use; receipts explicitly identify the native sampler. Local trained
+models and other devices require the default `torch` backend. Native sampling
+does not replay a PyTorch seed; use this mode explicitly, not as a fallback.
