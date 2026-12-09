@@ -44,6 +44,8 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [Observed news versions](research/observed-news.md): publication, delivery and feature clocks; no inferred historical availability.
+
 Dated measurements by the maintainers. The evidence files they cite are local
 and not distributed.
 
