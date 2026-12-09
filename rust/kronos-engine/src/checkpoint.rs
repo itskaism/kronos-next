@@ -77,17 +77,33 @@ pub struct Weights {
 
 /// Reads `config.json` of a checkpoint folder.
 pub fn read_config<T: DeserializeOwned>(dir: &Path) -> Result<T> {
+    read_config_observed(dir, &mut |_, _| {})
+}
+
+pub(crate) fn read_config_observed<T: DeserializeOwned>(
+    dir: &Path,
+    observe: &mut dyn FnMut(&str, &[u8]),
+) -> Result<T> {
     let path = dir.join("config.json");
     let bytes = std::fs::read(&path).map_err(|source| Error::Io {
         path: path.clone(),
         source,
     })?;
+    observe("config.json", &bytes);
     serde_json::from_slice(&bytes).map_err(|source| Error::Config { path, source })
 }
 
 impl Weights {
     /// Reads `model.safetensors` of a checkpoint folder; tensors move to `device` when taken.
     pub fn open(dir: &Path, device: Device) -> Result<Self> {
+        Self::open_observed(dir, device, &mut |_, _| {})
+    }
+
+    pub(crate) fn open_observed(
+        dir: &Path,
+        device: Device,
+        observe: &mut dyn FnMut(&str, &[u8]),
+    ) -> Result<Self> {
         let path = dir.join("model.safetensors");
         if !path.is_file() {
             return Err(Error::Checkpoint {
@@ -95,7 +111,21 @@ impl Weights {
                 message: "model.safetensors not found".into(),
             });
         }
-        let tensors = Tensor::read_safetensors(&path)?.into_iter().collect();
+        let bytes = std::fs::read(&path).map_err(|source| Error::Io {
+            path: path.clone(),
+            source,
+        })?;
+        let archive =
+            safetensors::SafeTensors::deserialize(&bytes).map_err(|e| Error::Checkpoint {
+                path: path.clone(),
+                message: e.to_string(),
+            })?;
+        observe("model.safetensors", &bytes);
+        let tensors = archive
+            .tensors()
+            .into_iter()
+            .map(|(name, view)| Ok((name, Tensor::try_from(view)?)))
+            .collect::<Result<_>>()?;
         Ok(Self {
             path,
             tensors,

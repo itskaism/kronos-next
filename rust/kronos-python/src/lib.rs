@@ -2,17 +2,18 @@ use kronos_engine::interchange::{forecast_batch, parse_request, MAX_RESPONSE_BYT
 use kronos_engine::Engine;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tch::Device;
 
 #[pyclass(frozen, module = "_kronos_native")]
-struct NativeEngine(Mutex<Engine>);
+struct NativeEngine(Mutex<Engine>, Option<String>);
 
 #[pymethods]
 impl NativeEngine {
     #[new]
-    #[pyo3(signature=(model_dir, tokenizer_dir, *, device="cpu", max_context=512, clip=5.0))]
+    #[pyo3(signature=(model_dir, tokenizer_dir, *, device="cpu", max_context=512, clip=5.0, evidence=false))]
     fn new(
         py: Python<'_>,
         model_dir: PathBuf,
@@ -20,6 +21,7 @@ impl NativeEngine {
         device: &str,
         max_context: i64,
         clip: f32,
+        evidence: bool,
     ) -> PyResult<Self> {
         let device = match device {
             "cpu" => Device::Cpu,
@@ -33,12 +35,33 @@ impl NativeEngine {
             ));
         }
         py.detach(move || {
-            let mut engine = Engine::load(&model_dir, &tokenizer_dir, device)
+            let mut files = serde_json::json!({});
+            let mut engine =
+                Engine::load_observed(&model_dir, &tokenizer_dir, device, |role, file, bytes| {
+                    if evidence {
+                        use std::fmt::Write;
+                        let mut hash = String::with_capacity(64);
+                        for byte in Sha256::digest(bytes) {
+                            write!(hash, "{byte:02x}").expect("writing to a String cannot fail");
+                        }
+                        files[role][file] = hash.into();
+                    }
+                })
                 .map_err(|e| PyValueError::new_err(e.to_string()))?;
             engine.max_context = max_context;
             engine.clip = clip;
-            Ok(Self(Mutex::new(engine)))
+            let identity = evidence.then(|| {
+                serde_json::json!({"files":files, "clip":clip, "max_context":max_context,
+                "device":if device==Device::Cpu {"cpu"} else {"cuda"}})
+                .to_string()
+            });
+            Ok(Self(Mutex::new(engine), identity))
         })
+    }
+
+    #[getter]
+    fn evidence_json(&self) -> Option<&str> {
+        self.1.as_deref()
     }
 
     fn forecast_json(&self, py: Python<'_>, payload: &[u8]) -> PyResult<String> {

@@ -96,6 +96,44 @@ def native_checkpoints(tmp_path_factory):
 
 
 @pytest.mark.skipif(not os.environ.get('KRONOS_TEST_NATIVE_MODULE'), reason='Requires the in-process extension')
+def test_resident_result_binds_loaded_bytes_and_consumed_history(native_checkpoints, tmp_path):
+    import hashlib
+    import numpy as np
+    from model.forecast import ForecastResult
+    from kronos_ops.native_engine import NativeForecastEngine
+    from kronos_ops.forecast_receipt import build_forecast_receipt, content_hash, validate_receipt
+
+    model, tokenizer = map(Path, native_checkpoints)
+    local = tmp_path / 'checkpoint'
+    local.symlink_to(model, target_is_directory=True)
+    engine = NativeForecastEngine(local, tokenizer, max_context=1, evidence=True,
+                                  device=os.environ.get('KRONOS_TEST_NATIVE_DEVICE', 'cpu'))
+    local.unlink()
+    data = request()
+    spec = data['series'][0]
+    spec['timestamps'].insert(0, '2023-12-31T23:00:00Z')
+    spec['values'] = [[9, 9, 9, 9], [4, 5, 2, 3]]
+    first = engine.forecast_results(data, provenance={'feed': 'test'})['fixture']
+    for role, directory in [('model', model), ('tokenizer', tokenizer)]:
+        files = {}
+        for filename in ['config.json','model.safetensors']:
+            with (directory/filename).open('rb') as reader:
+                files[filename] = hashlib.file_digest(reader, 'sha256').hexdigest()
+        assert first.metadata['checkpoints'][role]['sha256'] == content_hash(files)
+    spec['values'][0][0] += 5
+    assert first.to_dict() == engine.forecast_results(data, provenance={'feed':'test'})['fixture'].to_dict()
+    spec['values'][1][0] += 1
+    changed = engine.forecast_results(data)['fixture']
+    assert changed.metadata['series'][0]['data_sha256'] != first.metadata['series'][0]['data_sha256']
+    assert changed.metadata['series'][0]['context_timestamps'] == ['2024-01-01T00:00:00+00:00']
+    receipt = build_forecast_receipt(first, provenance={'feed':'test'})
+    validate_receipt(receipt)
+    recovered = ForecastResult.from_dict(receipt['forecast'])
+    np.testing.assert_array_equal(recovered.raw_paths, first.raw_paths)
+    np.testing.assert_array_equal(recovered.repaired_paths, first.repaired_paths)
+
+
+@pytest.mark.skipif(not os.environ.get('KRONOS_TEST_NATIVE_MODULE'), reason='Requires the in-process extension')
 def test_resident_engine_reuses_weights_and_matches_worker(native_checkpoints, tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from kronos_ops.native_engine import NativeForecastEngine

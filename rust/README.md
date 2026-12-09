@@ -454,6 +454,16 @@ Python's GIL. Invalid requests raise `ValueError`. Native sampling, timestamp
 support and output limits are the same as `forecast-json`. There is no process
 timeout; use the isolated client when cancellation or fault isolation matters.
 
+For a canonical `model.forecast.ForecastResult` per series ID, load the engine
+with `evidence=True`, then call `engine.forecast_results(request, provenance=...)`.
+This hashes the same four checkpoint files in memory as they are decoded; it
+does not reread paths after inference. The result binds the consumed input
+tail, declared source columns, context/target timestamps, sampling settings
+and device. Checkpoint hashes identify files, **not** a Python state-dict
+digest or a trusted signer. Caller-supplied provenance remains separate.
+Use the existing `build_forecast_receipt` and receipt store without a new
+artifact schema. A bare JSON batch does not calculate these hashes.
+
 `kronos_ops.rust_client.forecast_rust` sends a whole JSON batch to one local
 `kronos-rs` invocation. This is useful when the caller needs the Rust executable
 in a separate process or when an offline job already stores inputs as JSON.

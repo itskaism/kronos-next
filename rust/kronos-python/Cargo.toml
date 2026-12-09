@@ -16,3 +16,4 @@ kronos-engine = { path = "../kronos-engine" }
 pyo3 = { version = "=0.30.1", features = ["abi3-py311"] }
 serde_json.workspace = true
 tch.workspace = true
+sha2 = "0.11"

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use tch::{Device, Kind, Tensor};
 
-use crate::checkpoint::{read_config, TokenizerConfig, Weights};
+use crate::checkpoint::{read_config_observed, TokenizerConfig, Weights};
 use crate::error::{Error, Result};
 use crate::nn::{BlockStack, Linear};
 
@@ -22,14 +22,22 @@ pub struct KronosTokenizer {
 impl KronosTokenizer {
     /// Loads `config.json` and `model.safetensors` from `dir` strictly onto `device`.
     pub fn load(dir: &Path, device: Device) -> Result<Self> {
-        let c: TokenizerConfig = read_config(dir)?;
+        Self::load_observed(dir, device, &mut |_, _| {})
+    }
+
+    pub(crate) fn load_observed(
+        dir: &Path,
+        device: Device,
+        observe: &mut dyn FnMut(&str, &[u8]),
+    ) -> Result<Self> {
+        let c: TokenizerConfig = read_config_observed(dir, observe)?;
         if c.d_in != 6 {
             return Err(Error::Checkpoint {
                 path: dir.to_path_buf(),
                 message: format!("d_in is {}, the engine expects 6 features", c.d_in),
             });
         }
-        let mut w = Weights::open(dir, device)?;
+        let mut w = Weights::open_observed(dir, device, observe)?;
         let codebook = c.s1_bits + c.s2_bits;
         let (d, h, ff) = (c.d_model, c.n_heads, c.ff_dim);
         let tokenizer = Self {
