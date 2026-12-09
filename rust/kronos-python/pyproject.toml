@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "kronos-next-native"
+version = "0.1.0"
+requires-python = ">=3.11,<3.14"
+dependencies = ["torch==2.13.0"]
+
+[tool.maturin]
+module-name = "_kronos_native"
+# The host application's torch wheel supplies the shared libraries.
+auditwheel = "skip"

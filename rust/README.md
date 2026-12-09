@@ -78,7 +78,7 @@ statistics. These methods do not average paths or change CLI/JSON output.
 | Chunked path generation | `Engine::visit_chunks` streams independently seeded path groups under the engine workspace limits. `forecast-json` collects them only when `chunk_size` is supplied. Group sizes and seed derivation match Python; the stochastic token generator differs. |
 | ONNX backend | Not ported; this engine runs libtorch only. |
 | pandas inputs with timezones | The engine takes wall-clock seconds. The CLI accepts consistently naive or UTC whole-second timestamps; other offsets and mixed clocks are rejected. |
-| Python bindings | Explicit stdlib process client for offline batches; no in-process binding or transparent `KronosPredictor` replacement. |
+| Python bindings | `NativeForecastEngine` loads a resident Rust engine in the Python process. The subprocess client remains available. Neither replaces `KronosPredictor` transparently. |
 | Released checkpoint pairs (Kronos-mini, small and base) | The native CLI matched Python on 24/24 greedy runs: all three pinned pairs, CPU/CUDA, cache off/on and history length 24/32 with a 32-bar window. All four timestamps, six raw channels and repaired means matched (max absolute difference after float32 CSV round-trip: 0). This does not establish stochastic equivalence or parity at other shapes. |
 | Fine-tuning | Out of scope: training stays in PyTorch. |
 
@@ -433,6 +433,26 @@ before reading the request, and a timeframe-conditioned checkpoint fails its fir
 series because the engine requires an explicit timeframe; use `forecast` for those.
 
 ## Python process client for offline batches
+
+For repeated calls from Python on Linux, build the optional extension from
+the repository root, with `LIBTORCH` pointing to the application's torch as
+described above. This local wheel requires the matching torch runtime:
+
+```bash
+.venv/bin/python -m pip install ./rust/kronos-python
+```
+
+```python
+from kronos_ops.native_engine import NativeForecastEngine
+
+engine = NativeForecastEngine(model_dir, tokenizer_dir, device="cuda")
+result = engine.forecast(request)  # same v1 request/response as forecast-json
+```
+
+Calls on one instance share weights and serialize inference without holding
+Python's GIL. Invalid requests raise `ValueError`. Native sampling, timestamp
+support and output limits are the same as `forecast-json`. There is no process
+timeout; use the isolated client when cancellation or fault isolation matters.
 
 `kronos_ops.rust_client.forecast_rust` sends a whole JSON batch to one local
 `kronos-rs` invocation. This is useful when the caller needs the Rust executable

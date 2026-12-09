@@ -10,6 +10,7 @@ on:
       - "rust/**"
       - "model/**"
       - "kronos_ops/rust_client.py"
+      - "kronos_ops/native_engine.py"
       - "tests/test_rust_process_client.py"
       - "tests/conftest.py"
       - "scripts/run_network_isolated.py"
@@ -22,6 +23,7 @@ on:
       - "rust/**"
       - "model/**"
       - "kronos_ops/rust_client.py"
+      - "kronos_ops/native_engine.py"
       - "tests/test_rust_process_client.py"
       - "tests/conftest.py"
       - "scripts/run_network_isolated.py"
@@ -202,3 +204,13 @@ jobs:
           .venv/bin/python scripts/run_network_isolated.py --
           .venv/bin/python -m pytest tests/test_rust_process_client.py --disable-socket
           --require-native-rust -vv
+      - name: Test a reusable in-process engine against the standalone worker
+        env:
+          KRONOS_RUST_BIN: ${{ github.workspace }}/rust/target/release/kronos-rs
+          KRONOS_TEST_NATIVE_MODULE: "1"
+          HF_HUB_OFFLINE: "1"
+        run: |
+          (cd rust && cargo build --release --locked -p kronos-python)
+          ln -s "$PWD/rust/target/release/lib_kronos_native.so" "$RUNNER_TEMP/_kronos_native.so"
+          PYTHONPATH="$RUNNER_TEMP:$PWD" .venv/bin/python scripts/run_network_isolated.py -- \
+            .venv/bin/python -m pytest tests/test_rust_process_client.py -k resident --disable-socket -vv
