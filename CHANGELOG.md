@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Experimental fixed-budget cross-market return-quantile ablation with unique cohort quotas, explicit epoch draws and held-out domain evaluation.
+
 - Experimental shared multi-stream encoder, masked numeric context, small domain adapters and direct marginal forecasting heads.
 
 - Experimental exact-byte intraday realized-variance runner, with delivery-aware fixed-budget residual learning and eight matched candidate arms.

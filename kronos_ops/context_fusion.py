@@ -157,16 +157,27 @@ class MultiContextForecaster(nn.Module):
             fused = fused + torch.where(domain_ids[:, None] >= 0, delta, 0.)
         return fused
 
+    def _return_quantiles(self, z):
+        # Keep direct distribution arithmetic at least FP32 under autocast.
+        raw = self.returns(z)
+        raw = raw.to(torch.float64 if raw.dtype == torch.float64 else torch.float32)
+        raw = raw.reshape(len(z), self.horizons, len(self.quantiles))
+        quantiles = torch.cat((raw[..., :1], raw[..., :1] + F.softplus(raw[..., 1:]).cumsum(dim=-1)), dim=-1)
+        if not bool(torch.isfinite(quantiles).all()):
+            raise ValueError("nonfinite return quantiles")
+        return quantiles
+
+    def forecast_returns(self, values, observed, domain_ids, *, auxiliary=None, auxiliary_observed=None):
+        """Train or score only the return task; no dummy variance baseline."""
+        z = self.encode(values, observed, domain_ids, auxiliary=auxiliary, auxiliary_observed=auxiliary_observed)
+        return self._return_quantiles(z)
+
     def forward(self, values, observed, domain_ids, baseline, *, auxiliary=None, auxiliary_observed=None):
         if (baseline.shape != (len(values), self.horizons) or not baseline.is_floating_point()
                 or baseline.device != values.device or not bool((torch.isfinite(baseline) & (baseline > 0)).all())):
             raise ValueError("baseline must be positive finite [batch,horizons]")
         z = self.encode(values, observed, domain_ids, auxiliary=auxiliary, auxiliary_observed=auxiliary_observed)
-        # Keep direct distribution/risk arithmetic at least FP32 under autocast.
-        raw = self.returns(z)
-        raw = raw.to(torch.float64 if raw.dtype == torch.float64 else torch.float32)
-        raw = raw.reshape(len(z), self.horizons, len(self.quantiles))
-        quantiles = torch.cat((raw[..., :1], raw[..., :1] + F.softplus(raw[..., 1:]).cumsum(dim=-1)), dim=-1)
+        quantiles = self._return_quantiles(z)
         dtype = torch.float64 if baseline.dtype == torch.float64 else torch.float32
         variance = baseline.to(dtype) * torch.exp(self.max_log_ratio * torch.tanh(self.variance(z).to(dtype)))
         logits = self.event(z)
