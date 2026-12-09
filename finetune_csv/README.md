@@ -386,3 +386,19 @@ this mode does not implicitly equal-weight instruments. Exact resume binds every
 source file's bytes, the declared order and each instrument's window cohort.
 Changing the universe or source contents requires a new run. Single-file configs
 and their resume identities retain their existing behavior.
+
+For fixed per-instrument weights, set `data.pool_sampling`:
+
+```yaml
+pool_sampling:
+  windows_per_instrument: {EURUSD: 128, GBPUSD: 128}
+  max_replays_per_window: 1
+```
+
+Quotas are exact draws per training epoch. The cap (1–4) counts the first draw;
+1 forbids repeats. A quota below the available count draws one start from
+each chronological stratum, rotating by epoch. The trainer rejects impossible
+quotas and totals not divisible by batch size times world size rather than
+dropping a tail. `train_dataset.sampling_report` gives available, unique and
+repeated windows by instrument. Validation still uses all its original windows;
+changing a training quota or replay cap invalidates exact resume.
