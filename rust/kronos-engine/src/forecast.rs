@@ -193,8 +193,23 @@ pub struct Engine {
 
 impl Engine {
     pub fn load(model_dir: &Path, tokenizer_dir: &Path, device: Device) -> Result<Self> {
-        let tokenizer = KronosTokenizer::load(tokenizer_dir, device)?;
-        let model = Kronos::load(model_dir, device)?;
+        Self::load_observed(model_dir, tokenizer_dir, device, |_, _, _| {})
+    }
+
+    /// Observe the exact artifact bytes used for decoding, without a second read of either file.
+    pub fn load_observed(
+        model_dir: &Path,
+        tokenizer_dir: &Path,
+        device: Device,
+        mut observe: impl FnMut(&str, &str, &[u8]),
+    ) -> Result<Self> {
+        let tokenizer =
+            KronosTokenizer::load_observed(tokenizer_dir, device, &mut |file, bytes| {
+                observe("tokenizer", file, bytes)
+            })?;
+        let model = Kronos::load_observed(model_dir, device, &mut |file, bytes| {
+            observe("model", file, bytes)
+        })?;
         let widths = (tokenizer.config.s1_bits, tokenizer.config.s2_bits);
         if widths != (model.config.s1_bits, model.config.s2_bits) {
             return Err(crate::Error::Checkpoint {

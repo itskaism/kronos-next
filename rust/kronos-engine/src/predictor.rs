@@ -5,7 +5,7 @@ use std::path::Path;
 
 use tch::{Device, Kind, Tensor};
 
-use crate::checkpoint::{read_config, PredictorConfig, Weights};
+use crate::checkpoint::{read_config_observed, PredictorConfig, Weights};
 use crate::error::{Error, Result};
 use crate::nn::{
     repeat_rows, BlockStack, CrossAttention, CrossCache, Embedding, Linear, RmsNorm, RopeTable,
@@ -85,7 +85,15 @@ pub struct Kronos {
 impl Kronos {
     /// Loads `config.json` and `model.safetensors` from `dir` strictly onto `device`.
     pub fn load(dir: &Path, device: Device) -> Result<Self> {
-        let c: PredictorConfig = read_config(dir)?;
+        Self::load_observed(dir, device, &mut |_, _| {})
+    }
+
+    pub(crate) fn load_observed(
+        dir: &Path,
+        device: Device,
+        observe: &mut dyn FnMut(&str, &[u8]),
+    ) -> Result<Self> {
+        let c: PredictorConfig = read_config_observed(dir, observe)?;
         if c.timeframes
             .iter()
             .any(|name| !TIMEFRAME_NAMES.contains(&name.as_str()))
@@ -99,7 +107,7 @@ impl Kronos {
                 message: "timeframes must be unique canonical names from M1 through MN1".into(),
             });
         }
-        let mut w = Weights::open(dir, device)?;
+        let mut w = Weights::open_observed(dir, device, observe)?;
         let d = c.d_model;
         let (vocab_s1, vocab_s2) = (1i64 << c.s1_bits, 1i64 << c.s2_bits);
         let time_emb = CALENDAR
