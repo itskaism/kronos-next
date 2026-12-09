@@ -44,6 +44,8 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [Shared realized-variance cohorts](research/variance-cohorts.md): delivery-aware windows and Log-HAR research baselines.
+
 Dated measurements by the maintainers. The evidence files they cite are local
 and not distributed.
 
