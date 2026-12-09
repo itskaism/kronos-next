@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["kronos-engine", "kronos-cli", "zip-disabled"]
+members = ["kronos-engine", "kronos-cli", "kronos-python", "zip-disabled"]
 
 # tch unconditionally compiles its unused NPZ API. This local, dependency-free
 # compatibility crate rejects archive operations; it contains no ZIP implementation.

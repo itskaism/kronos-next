@@ -1,0 +1,18 @@
+[package]
+name = "kronos-python"
+description = "Optional in-process Python interface to the native Kronos inference engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "../kronos-engine/build.rs"
+
+[lib]
+name = "_kronos_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+kronos-engine = { path = "../kronos-engine" }
+pyo3 = { version = "=0.28.3", features = ["abi3-py311"] }
+serde_json.workspace = true
+tch.workspace = true

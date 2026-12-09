@@ -95,6 +95,30 @@ def native_checkpoints(tmp_path_factory):
     return root / 'model', root / 'tokenizer'
 
 
+@pytest.mark.skipif(not os.environ.get('KRONOS_TEST_NATIVE_MODULE'), reason='Requires the in-process extension')
+def test_resident_engine_reuses_weights_and_matches_worker(native_checkpoints, tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from kronos_ops.native_engine import NativeForecastEngine
+
+    model, tokenizer = native_checkpoints
+    local = tmp_path / 'model'
+    local.symlink_to(model, target_is_directory=True)
+    device = os.environ.get('KRONOS_TEST_NATIVE_DEVICE', 'cpu')
+    opts = dict(device=device, max_context=32)
+    engine = NativeForecastEngine(local, tokenizer, **opts)
+    local.unlink()  # A second load through the original path cannot succeed.
+    data = request()
+    data['series'][0].update(chunk_size=2, sample_count=5)
+    variants = [dict(data, use_cache=cache) for cache in [False, True]]
+    expected = [forecast_rust(q, executable=os.environ['KRONOS_RUST_BIN'], model_dir=model,
+                              tokenizer_dir=tokenizer, **opts) for q in variants]
+    monkeypatch.setattr('subprocess.run', lambda *a, **kw: pytest.fail('unexpected worker process'))
+    with pytest.raises(ValueError, match='nonempty|unique'):
+        engine.forecast(dict(data, series=data['series'] * 2))
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(engine.forecast, variants)) == expected
+
+
 @pytest.mark.skipif(not os.environ.get('KRONOS_RUST_BIN'), reason='Requires a compiled native worker')
 @pytest.mark.parametrize('limit', [2, 5])
 def test_native_chunks_replay_the_python_seed_schedule(native_checkpoints, limit):
