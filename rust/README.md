@@ -56,6 +56,16 @@ kernel tool at an early stage.
   context, finite values, the 2,000,000 token-slot bound and the 1 GiB workspace bound.
 - CPU and CUDA.
 
+On a single-series `ForecastOutput`, `volatility(repaired)` returns one
+population standard deviation of simple close returns per path. With one bar
+it returns NaN; a nonpositive close is an error. `first_touch(lower, upper,
+repaired)` reports the first inclusive hit of either barrier, `Both` if the
+first bar hits both, and `None` for the step if neither is hit.
+`excursions(reference, repaired)` returns favorable and adverse fractional
+moves from a positive reference. The path choice is explicit: pass `false`
+for Python's default volatility and `true` for its default barrier and excursion
+statistics. These methods do not average paths or change CLI/JSON output.
+
 ## Not done yet: gaps against the Python engine
 
 | Python feature | State in Rust |
@@ -63,7 +73,7 @@ kernel tool at an early stage.
 | Several series per request (`forecast_batch`, `predict_batch`) | `forecast-json` executes independent series sequentially with one model load. |
 | Timeframe-conditioned checkpoints (`timeframes` in `config.json`) | Supported through explicit `--timeframe` (`forecast`, `bench`) / `InferenceOptions`; `forecast-json` refuses them. Numerical fixtures are synthetic, not evidence of forecast quality. |
 | `torch.multinomial` with a seeded torch generator | Replaced by an inverse-CDF draw fed by SplitMix64 uniforms. The same seed gives other paths than Python; the distribution is the same (see Parity). |
-| `ForecastResult`: quantiles, per-path statistics, checks, metadata and provenance hashes | Raw/repaired paths, mean and pointwise empirical quantiles are available; checks, full statistics and provenance are not ported. |
+| `ForecastResult` | Paths, mean, empirical quantiles and the three per-path risk summaries are available. Python metadata, provenance hashes and the full result interchange format are not ported. |
 | Chunked path generation (`kronos_ops/forecast_chunks.py`) | Not ported. |
 | ONNX backend | Not ported; this engine runs libtorch only. |
 | pandas inputs with timezones | The engine takes wall-clock seconds. The CLI accepts consistently naive or UTC whole-second timestamps; other offsets and mixed clocks are rejected. |
