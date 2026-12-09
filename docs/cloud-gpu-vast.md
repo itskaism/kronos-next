@@ -5,10 +5,10 @@ the locked Kronos environment, check CUDA with real tensor operations, export
 results and end the rental. The CLI belongs on the operator's machine; Kronos
 does not need a Vast API key or a provider dependency.
 
-The recipe and CLI arguments have been checked against Vast.ai 1.14.0. Its CUDA
-preflight has offline regression coverage. A paid Vast rental and the GPU
-workloads below still need a live run; this guide is not evidence that either
-has passed on a Vast host.
+The CUDA preflight passed on a local RTX 4090. The rental commands were
+checked against Vast.ai CLI 1.14.0, but have not been tested end to end on
+a rented host. [Issue #66](https://github.com/itskaism/kronos-next/issues/66)
+tracks that run, including result export and confirmation that billing ends.
 
 ## Choose the workload before renting
 
@@ -25,7 +25,7 @@ need a separate recovery/resume plan.
 
 ## 1. Prepare the operator's machine
 
-These commands use Bash, an OpenSSH client, Python 3.12 and
+These commands use Bash, `jq`, an OpenSSH client, Python 3.12 and
 [uv](https://docs.astral.sh/uv/).
 Install the provider CLI in an isolated tool environment, outside the Kronos
 project environment:
@@ -105,18 +105,22 @@ available because `ubuntu:24.04` is a mutable tag.
 ```bash
 read -r -p 'Reviewed offer ID: ' KRONOS_VAST_OFFER_ID
 KRONOS_VAST_LABEL="kronos-gpu-$(date -u +%Y%m%dT%H%M%SZ)"
-vastai --retry 1 create instance "$KRONOS_VAST_OFFER_ID" \
-  --image ubuntu:24.04 --disk "$KRONOS_VAST_DISK_GB" \
-  --ssh --direct --cancel-unavail --label "$KRONOS_VAST_LABEL" --raw
+set -o pipefail
+command -v jq >/dev/null || exit 1
+KRONOS_VAST_INSTANCE_ID=$(
+  vastai --retry 1 create instance "$KRONOS_VAST_OFFER_ID" \
+    --image ubuntu:24.04 --disk "$KRONOS_VAST_DISK_GB" \
+    --ssh --direct --cancel-unavail --label "$KRONOS_VAST_LABEL" --raw |
+    jq -er 'select(.success == true) | .new_contract | select(type == "number" and . > 0 and . == floor)'
+)
 ```
 
-Save the response's `new_contract` as the instance ID. Do not blindly repeat a
-create request after a timeout: inspect the instance list for the label first
-so that an uncertain response does not cause a duplicate rental. In CLI 1.14.0,
-`--retry 1` makes one attempt; the default can retry an uncertain create request.
+Continue only if creation returned a positive instance ID. Keep that ID and
+the label together. If the response is missing or uncertain, inspect the
+instance list for that label instead of issuing another create. In CLI 1.14.0,
+`--retry 1` makes one attempt; the default can retry an uncertain request.
 
 ```bash
-read -r -p 'New instance ID: ' KRONOS_VAST_INSTANCE_ID
 vastai show instance "$KRONOS_VAST_INSTANCE_ID"
 vastai ssh-url "$KRONOS_VAST_INSTANCE_ID"
 ```
@@ -235,13 +239,25 @@ status. Wait for `scp` to succeed and verify the local files. Export any
 fine-tuned weights/resume state separately if you created them. Keep provider
 account responses, API keys and private datasets out of public CI artifacts.
 
-When the required data is safe, destroy this specific instance and verify its
-ID is absent from the returned instance list:
+When the required data is safe, match **both** the ID returned by creation
+and its label against the account's live list. A stale ID alone must not
+authorize deletion. Keep `pipefail` enabled in the operator's shell.
 
 ```bash
-vastai destroy instance "$KRONOS_VAST_INSTANCE_ID" --yes
-vastai show instances --raw
-unset VAST_API_KEY
+if vastai show instances --raw |
+  jq -e --argjson id "$KRONOS_VAST_INSTANCE_ID" --arg label "$KRONOS_VAST_LABEL" \
+    'type == "array" and (map(select(.id == $id and .label == $label)) | length) == 1' >/dev/null
+then
+  vastai --retry 1 destroy instance "$KRONOS_VAST_INSTANCE_ID" --yes
+else
+  echo "Instance ID and label not confirmed; nothing destroyed." >&2
+  false
+fi &&
+
+vastai show instances --raw |
+  jq -e --argjson id "$KRONOS_VAST_INSTANCE_ID" \
+    'type == "array" and all(.[]; (.id | type) == "number" and .id != $id)' &&
+  unset VAST_API_KEY
 ```
 
 Do not treat a zero CLI exit status or an empty destroy response as sufficient
