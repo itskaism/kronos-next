@@ -125,19 +125,53 @@ address nothing listens on); files that were not cached failed with the
 
 ## A mirror endpoint
 
-`HF_ENDPOINT` replaces `https://huggingface.co` as the address
-`huggingface_hub` downloads from:
+Set `HF_ENDPOINT` before importing `huggingface_hub`. An endpoint must serve
+both the file and the revision metadata the client checks. On 2026-12-09,
+`huggingface_hub==0.33.1` downloaded the pinned Small config through
+`https://hf-mirror.net` from an empty cache, but the weight file's HEAD response
+lacked `X-Repo-Commit`. The client refused the download. `hf-mirror.com`
+redirected to `huggingface.co` from the same network.
+
+For the public Small/base-tokenizer pair, this alternative downloaded all four
+files directly from `hf-mirror.net` without redirects or credentials. Run it
+from the repository root with Bash, curl, jq and the project environment.
+The sizes and SHA-256 digests come from the repository, not the mirror:
 
 ```bash
-HF_ENDPOINT=https://your-mirror.example python your_script.py
+set -euo pipefail
+endpoint=https://hf-mirror.net
+dst=$(mktemp -d)
+rows=$(jq -r '.artifacts[] as $a | $a.files[] |
+  select(.path == "config.json" or .path == "model.safetensors") |
+  [$a.repo_id, $a.revision, .path, .size_bytes, .sha256] | @tsv' evidence/checkpoint-manifest.json)
+while IFS=$'\t' read -r repo revision file size hash; do
+  folder="$dst/${repo##*/}"
+  mkdir -p "$folder"
+  status=$(curl -qfsS --proto '=https' --max-time 120 --max-filesize "$size" \
+    -o "$folder/$file.part" -w '%{http_code}' "$endpoint/$repo/resolve/$revision/$file")
+  test "$status" = 200
+  test "$(wc -c < "$folder/$file.part")" -eq "$size"
+  printf '%s  %s\n' "$hash" "$folder/$file.part" | sha256sum -c -
+  mv "$folder/$file.part" "$folder/$file"
+done <<< "$rows"
+
+HF_HUB_OFFLINE=1 HF_HOME="$dst/empty-cache" python - "$dst" <<'PY'
+from pathlib import Path
+import sys
+from model import Kronos, KronosPredictor, KronosTokenizer
+
+root = Path(sys.argv[1])
+model = Kronos.from_pretrained(str(root / "Kronos-small"), strict=True)
+tokenizer = KronosTokenizer.from_pretrained(str(root / "Kronos-Tokenizer-base"), strict=True)
+KronosPredictor(model, tokenizer, device="cpu", max_context=512)
+print("loaded Small and Tokenizer-base")
+PY
 ```
 
-**This recipe is untested.** We verified that `huggingface_hub` 0.33.1 uses
-the address in `HF_ENDPOINT` (an unreachable address made downloads fail), but
-we had no working mirror: from the maintainers' network, `hf-mirror.com`
-answered requests for the Kronos files with an HTTP 308 redirect to
-huggingface.co, and the load then failed with the `no usable config.json`
-error. If a mirror works for you, the rest of this page applies unchanged.
+The strict CPU load succeeded after four HTTP 200 responses and four matching
+hashes. This verifies these revisions and this network path; it does not
+certify the operator, its own data sources or other models. Do not send a Hub
+token to a third-party mirror. `dst` holds the verified local folders.
 
 ## The web UI
 
