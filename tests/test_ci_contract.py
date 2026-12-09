@@ -457,12 +457,12 @@ def test_rust_checks_format_lint_and_unit_test_against_cpu_libtorch() -> None:
     # The parity tests need goldens; this job runs the unit tests only.
     assert steps["Run the unit tests"]["run"] == "cargo test --release --locked --lib --bins"
 
-    # tch 0.24.0 refuses any libtorch but 2.11.0; the CPU wheel is verified by its hash.
-    cargo = tomllib.loads((ROOT / "rust" / "Cargo.toml").read_text(encoding="utf-8"))
-    assert cargo["workspace"]["dependencies"]["tch"] == "=0.24.0"
+    # The build checks tch's ABI; CI must use the same torch release as the application.
+    app = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     env = workflow["env"]
-    assert env["TORCH_VERSION"] == "2.11.0"
-    assert env["TORCH_WHEEL_URL"].startswith("https://download.pytorch.org/whl/cpu/torch-2.11.0%2Bcpu-")
+    assert "torch==" + env["TORCH_VERSION"] in app["project"]["dependencies"]
+    assert env["TORCH_WHEEL_URL"].startswith(
+        f"https://download-r2.pytorch.org/whl/cpu/torch-{env['TORCH_VERSION']}%2Bcpu-")
     assert re.fullmatch(r"[0-9a-f]{64}", env["TORCH_WHEEL_SHA256"])
     for job_name in RUST_JOBS:
         job_steps = _rust_steps(job_name)

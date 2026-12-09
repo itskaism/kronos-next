@@ -2,7 +2,7 @@
 resolver = "2"
 members = ["kronos-engine", "kronos-cli", "zip-disabled"]
 
-# tch 0.24 unconditionally compiles its unused NPZ API. This local, dependency-free
+# tch unconditionally compiles its unused NPZ API. This local, dependency-free
 # compatibility crate rejects archive operations; it contains no ZIP implementation.
 [patch.crates-io]
 zip = { path = "zip-disabled" }
@@ -14,8 +14,8 @@ license = "MIT"
 repository = "https://github.com/itskaism/kronos-next"
 
 [workspace.dependencies]
-# tch 0.24.0 binds libtorch 2.11.0 exactly; torch-sys refuses any other version at build time.
-tch = "=0.24.0"
+# Match the Python application's torch exactly; keep torch-sys's ABI check enabled.
+tch = "=0.26.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2"

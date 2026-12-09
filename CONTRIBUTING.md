@@ -55,10 +55,9 @@ While you work, run the tests for the files you changed, for example
 The Rust inference engine lives in `rust/`; [rust/README.md](rust/README.md)
 describes it in full. In short:
 
-- It needs libtorch 2.11.0 exactly (`tch` 0.24.0 refuses any other version),
-  which the project environment's torch 2.13 is not. Install torch 2.11.0 in a
-  separate virtual environment outside the repository, set `LIBTORCH` to its
-  `torch` folder and leave `LIBTORCH_USE_PYTORCH` unset. The CPU-only wheel
+- Use the same torch 2.13.0 wheel for Python and Rust. Set `LIBTORCH` to the
+  project environment's `torch` folder and leave `LIBTORCH_USE_PYTORCH` unset.
+  `torch-sys` checks the ABI at build time. The CPU-only wheel
   (`--index-url https://download.pytorch.org/whl/cpu`) is enough when you do
   not need CUDA.
 - `rust/rust-toolchain.toml` pins the Rust toolchain; `rustup toolchain install`
