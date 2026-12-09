@@ -1,0 +1,293 @@
+{
+  "index_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+  "index_sha256": "8e6458342d682711577fabb92b7de34c0e5aa2e10e569c8ed0d1912af0221ae7",
+  "records": [
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20210127a.htm",
+      "html_sha256": "c7bf25686d770894e18c6742d8c750b82712deef7fc0312f4adebb16e66becc7",
+      "date": "2021-01-27",
+      "low_pct": 0.0,
+      "high_pct": 0.25
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20210317a.htm",
+      "html_sha256": "05f57e986da0a4e2f55bdf1b098a3d40951f8274c8129567ed8abe393f9e231a",
+      "date": "2021-03-17",
+      "low_pct": 0.0,
+      "high_pct": 0.25
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20210428a.htm",
+      "html_sha256": "ec8a67c69ad4f1f674a657c516b46b6be5e655d97b6f897b05e9064b9b540293",
+      "date": "2021-04-28",
+      "low_pct": 0.0,
+      "high_pct": 0.25
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20210616a.htm",
+      "html_sha256": "228bd770254ae6a3716fc8d7a29fb87f721a6211f961cc96b53675fafc073bdf",
+      "date": "2021-06-16",
+      "low_pct": 0.0,
+      "high_pct": 0.25
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20210728a.htm",
+      "html_sha256": "68b10957f7796e8c905fb10a033bf5fce1b83d783e83be33aff76961c8451c70",
+      "date": "2021-07-28",
+      "low_pct": 0.0,
+      "high_pct": 0.25
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20210922a.htm",
+      "html_sha256": "68017594e0a65b858d1f6eccd54c49bf59c36ffa7a254cc3b1138cea2bdfe2f0",
+      "date": "2021-09-22",
+      "low_pct": 0.0,
+      "high_pct": 0.25
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20211103a.htm",
+      "html_sha256": "a7957711cf2b2f4c31fba6456306adaf379ef0978cdbbd2d543b8e20ed007ec0",
+      "date": "2021-11-03",
+      "low_pct": 0.0,
+      "high_pct": 0.25
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20211215a.htm",
+      "html_sha256": "6ba37d7a689a7ab9cd887378f4e091339e8b877e7e92b4f5adc410d22e9aa7e5",
+      "date": "2021-12-15",
+      "low_pct": 0.0,
+      "high_pct": 0.25
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20220126a.htm",
+      "html_sha256": "fd947fbf1059e16aa5ba1cd9d154ebcd1fcc054b27cec291b467634dd949f7cc",
+      "date": "2022-01-26",
+      "low_pct": 0.0,
+      "high_pct": 0.25
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20220316a.htm",
+      "html_sha256": "51f3c1ad243b046e7e85079526fca794baaec129c041a03edc7f2c129d5017ac",
+      "date": "2022-03-16",
+      "low_pct": 0.25,
+      "high_pct": 0.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20220504a.htm",
+      "html_sha256": "cee86f6ee7853d5133bb96cae8e586f8fcbdc2dbfdfc03a10115200128314b7c",
+      "date": "2022-05-04",
+      "low_pct": 0.75,
+      "high_pct": 1.0
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20220615a.htm",
+      "html_sha256": "2b1365ebbe1daa4c07b1c1046ceca0ae7ca2229f7e0666b2cb9f5b6513e6aa93",
+      "date": "2022-06-15",
+      "low_pct": 1.5,
+      "high_pct": 1.75
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20220727a.htm",
+      "html_sha256": "d8e52e2a09b6c1b370a874284d91af2db5424057b2f91334a4d240a3159d16ee",
+      "date": "2022-07-27",
+      "low_pct": 2.25,
+      "high_pct": 2.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20220921a.htm",
+      "html_sha256": "26b66b3256c9aff259f79316312f3d5e99c4fd3008e35692bc6199d588518b5e",
+      "date": "2022-09-21",
+      "low_pct": 3.0,
+      "high_pct": 3.25
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20221102a.htm",
+      "html_sha256": "05e0b1d879516f8131a2968b3da52c6b4cce9a675991cf1ca95acdf0dca63515",
+      "date": "2022-11-02",
+      "low_pct": 3.75,
+      "high_pct": 4.0
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20221214a.htm",
+      "html_sha256": "834fd52bc1076938dc664a19725de45ae624db2ad244131a3a833ddec40bcb15",
+      "date": "2022-12-14",
+      "low_pct": 4.25,
+      "high_pct": 4.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20230201a.htm",
+      "html_sha256": "8670d70850a113270e53bc9b675816206f4305a789ff0808216bd5cd9623cf29",
+      "date": "2023-02-01",
+      "low_pct": 4.5,
+      "high_pct": 4.75
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20230322a.htm",
+      "html_sha256": "7c68285d97ec60b03a3b139b00b96f4fae204a464373d2c3937289440f7b760e",
+      "date": "2023-03-22",
+      "low_pct": 4.75,
+      "high_pct": 5.0
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20230503a.htm",
+      "html_sha256": "d238e9a35a81ab92c355b151927c04ab8a81a44bf4ba1f54789c4bd33b966eb8",
+      "date": "2023-05-03",
+      "low_pct": 5.0,
+      "high_pct": 5.25
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20230614a.htm",
+      "html_sha256": "23ce4825b2a65cecbbe491020e60a65a1534d044aa309555518b637c34c6eb59",
+      "date": "2023-06-14",
+      "low_pct": 5.0,
+      "high_pct": 5.25
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20230726a.htm",
+      "html_sha256": "b7bd1c3f2b4057aa0c9ca09c62fb65b66fc057a8650ed8778267bff9c95dab7f",
+      "date": "2023-07-26",
+      "low_pct": 5.25,
+      "high_pct": 5.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20230920a.htm",
+      "html_sha256": "f944d23cb580926374a517a72b6acf96c86074a9cfd72046b59ff797e5660828",
+      "date": "2023-09-20",
+      "low_pct": 5.25,
+      "high_pct": 5.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20231101a.htm",
+      "html_sha256": "2756269b9e630ded3464f4b481a6ef5550be475292a0137391b375b446bbcbe7",
+      "date": "2023-11-01",
+      "low_pct": 5.25,
+      "high_pct": 5.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20231213a.htm",
+      "html_sha256": "919cffd6e24dc0ec2b9c4485e3b674a6c986b4bc377fecca598acb994456a5b2",
+      "date": "2023-12-13",
+      "low_pct": 5.25,
+      "high_pct": 5.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20240131a.htm",
+      "html_sha256": "eec3f580a71083e77007a0c33742d165511399fd1792ed3c9b07edb5a3887d2c",
+      "date": "2024-01-31",
+      "low_pct": 5.25,
+      "high_pct": 5.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20240320a.htm",
+      "html_sha256": "7bdb4a19963391a2a43c810c6a134fad698c5585e1de4c83c25b2468e43c41b0",
+      "date": "2024-03-20",
+      "low_pct": 5.25,
+      "high_pct": 5.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20240501a.htm",
+      "html_sha256": "cb9f1d2e23f95de4a07b38f59ce4f9ca860a356215ac30838329fd2539c7e2fe",
+      "date": "2024-05-01",
+      "low_pct": 5.25,
+      "high_pct": 5.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20240612a.htm",
+      "html_sha256": "83fdabd8ef03400fadd284a4076d8b9019091c3f76f2b071f6bfd9d1756257a0",
+      "date": "2024-06-12",
+      "low_pct": 5.25,
+      "high_pct": 5.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20240731a.htm",
+      "html_sha256": "1cb61b875e5c8f2a13704a8d514410b308b5689cb2aa9f0a35d7a6da7eb37bd8",
+      "date": "2024-07-31",
+      "low_pct": 5.25,
+      "high_pct": 5.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20240918a.htm",
+      "html_sha256": "49787348bcc68cf94a13ba258a344c3f0edf963affdb2516f52a9a28db9888d4",
+      "date": "2024-09-18",
+      "low_pct": 4.75,
+      "high_pct": 5.0
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20241107a.htm",
+      "html_sha256": "ac6deea5dcaf785388c404604091e4ac06d82aa6486357d51969cd4975b0fb5c",
+      "date": "2024-11-07",
+      "low_pct": 4.5,
+      "high_pct": 4.75
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20241218a.htm",
+      "html_sha256": "20de4a46ea452d4eea22dfe334d8a8b6e7c2dda470f11d93792086e0ee9126ff",
+      "date": "2024-12-18",
+      "low_pct": 4.25,
+      "high_pct": 4.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20250129a.htm",
+      "html_sha256": "d28b1a01a8c3f8d0a5a2c8b411ac8de1ba7a4ec8cf7b30a26ef152a6e65107a0",
+      "date": "2025-01-29",
+      "low_pct": 4.25,
+      "high_pct": 4.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20250319a.htm",
+      "html_sha256": "551b393777c90481d778e5a366da13002590757972dc74b487471284de4e6361",
+      "date": "2025-03-19",
+      "low_pct": 4.25,
+      "high_pct": 4.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20250507a.htm",
+      "html_sha256": "5bc82b5567fa79fd8fb596bd07330a43ec96244605809f90b6d384a3ddb3d0c9",
+      "date": "2025-05-07",
+      "low_pct": 4.25,
+      "high_pct": 4.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20250618a.htm",
+      "html_sha256": "21a934557e629785dcec48943a7eae11b87a36bf819d31e9e1dcde4d1e2be701",
+      "date": "2025-06-18",
+      "low_pct": 4.25,
+      "high_pct": 4.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20250730a.htm",
+      "html_sha256": "17ae6cda805fed0ea42e3c86d0325c910fc325dcf0c47b9e1d2fa4de828ca8d9",
+      "date": "2025-07-30",
+      "low_pct": 4.25,
+      "high_pct": 4.5
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20250917a.htm",
+      "html_sha256": "18da19d4fc5cd67c571a833583af1bd236e88436e86336d1dc290b3eef4c7d54",
+      "date": "2025-09-17",
+      "low_pct": 4.0,
+      "high_pct": 4.25
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20251029a.htm",
+      "html_sha256": "aeaa8c194b07a0ddf87dc10c87d6da210a7a6aa22c0c8f059af767554777058f",
+      "date": "2025-10-29",
+      "low_pct": 3.75,
+      "high_pct": 4.0
+    },
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20251210a.htm",
+      "html_sha256": "24d984b3d86a6556b352edf691aa78284a838885ec1a0c9d40e3e3907c97a1b6",
+      "date": "2025-12-10",
+      "low_pct": 3.5,
+      "high_pct": 3.75
+    }
+  ],
+  "exclusions": [
+    {
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20250822a.htm",
+      "html_sha256": "d7ccf93ace38b0b1887a3d911ca18ba2a0e45478f92e8fb9ae7a67e3315e776b",
+      "reason": "strategy review, not a policy rate decision"
+    }
+  ]
+}

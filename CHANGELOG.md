@@ -25,6 +25,7 @@ repository.
 
 - Rust `forecast --quantiles` exposes linearly interpolated pointwise empirical quantiles, computed on raw paths by default with an explicit repaired-path option and checked against NumPy golden paths.
 - The Rust library can measure volatility, first barrier hits and favorable/adverse excursions separately on every raw or repaired forecast path.
+- A weekly macro pilot compares US policy-rate and price features on EUR/USD and Brent, with a versioned statement snapshot and a declared delivery lag.
 - Add paired moving-block bootstrap loss comparisons with shared chronological draws.
 - Add probabilities, Monte Carlo standard errors and Wilson intervals for boolean path events.
 - Document paired predictor-training ablations using existing configurations and ordinary run logs.
