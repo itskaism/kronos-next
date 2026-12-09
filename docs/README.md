@@ -44,6 +44,8 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [Registered realized-variance pilot](research/v2-variance-runner.md): explicit intraday sessions, delivered labels and eight matched retrospective controls.
+
 - [Experimental V2 research sequence](research/v2-sequence.md): staged implementation, evidence gates and a proposed real-data protocol.
 - [Experimental direct variance residual head](research/v2-residual-pilot.md): continuous patches, missingness and a baseline-initialized multi-horizon head.
 - [Observed news versions](research/observed-news.md): publication, delivery and feature clocks.

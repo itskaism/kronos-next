@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Experimental exact-byte intraday realized-variance runner, with delivery-aware fixed-budget residual learning and eight matched candidate arms.
+
 - Experimental continuous patch encoder and direct bounded variance residual head for research-only QLIKE experiments; existing checkpoint and inference paths are unchanged.
 - Experimental observed-only news version and feature-availability join, including delayed extraction, corrections and retractions.
 - Experimental common-origin realized-variance cohort with delivery-aware training boundaries and direct Log-HAR baselines.
