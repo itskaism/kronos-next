@@ -47,7 +47,7 @@ body:
     id: baseline
     attributes:
       label: Baseline
-      description: The same metric for a persistence (last-close) forecast on the same origins, and any other baseline you ran.
+      description: The same metric for a persistence (last-close) forecast on the same origins, and any other baseline you ran. For IC, a predeclared reversal surrogate and raw/surrogate/incremental IC are accepted additional baselines.
     validations:
       required: true
   - type: textarea

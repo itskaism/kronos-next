@@ -2,7 +2,26 @@ from __future__ import annotations
 
 import os
 
+import pytest
+
 pytest_plugins = ["pytester"]
+
+
+def pytest_addoption(parser) -> None:
+    parser.addoption(
+        "--require-native-rust",
+        action="store_true",
+        help="Require an executable KRONOS_RUST_BIN instead of skipping native worker tests",
+    )
+
+
+def pytest_sessionstart(session) -> None:
+    if session.config.getoption("--require-native-rust"):
+        executable = os.environ.get("KRONOS_RUST_BIN")
+        if not executable or not os.path.isfile(executable) or not os.access(executable, os.X_OK):
+            raise pytest.UsageError(
+                "--require-native-rust requires KRONOS_RUST_BIN to name an executable file"
+            )
 
 
 def _share_cores_between_xdist_workers() -> None:

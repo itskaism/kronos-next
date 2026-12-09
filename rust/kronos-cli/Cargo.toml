@@ -14,3 +14,4 @@ path = "src/main.rs"
 [dependencies]
 kronos-engine = { path = "../kronos-engine" }
 tch.workspace = true
+serde_json.workspace = true

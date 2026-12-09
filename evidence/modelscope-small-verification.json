@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-07",
+  "endpoint": "https://modelscope.cn",
+  "environment": {
+    "python": "3.12.16",
+    "modelscope_hub": "0.7.3",
+    "requests": "2.33.1",
+    "torch": "2.13.0"
+  },
+  "source_sha256": {
+    "kronos_ops/modelscope_loader.py": "6cf43f58c81a1affc373bccffa77344675cb49ad2482c76069e3f097e4f5fc7e",
+    "kronos_ops/_modelscope_download.py": "eff0bee4aee00fbd36d74b839cd9df00a5e901cbed55c03c738edc1ecf0fe9f2"
+  },
+  "artifacts": [
+    {
+      "repo_id": "AI-ModelScope/Kronos-small",
+      "download_revision": "master",
+      "expected_huggingface_revision": "901c26c1332695a2a8f243eb2f37243a37bea320",
+      "files": [
+        {
+          "path": "config.json",
+          "size_bytes": 228,
+          "sha256": "5e0f6a605d5f81b5c9b559fe5cf716a1acb041c744e6f41bd05b097b7a685396"
+        },
+        {
+          "path": "model.safetensors",
+          "size_bytes": 98980656,
+          "sha256": "b082dfcbd8e8c142a725c8bbb99781802f38fec81210e13479effb32b3c3e020"
+        }
+      ]
+    },
+    {
+      "repo_id": "AI-ModelScope/Kronos-Tokenizer-base",
+      "download_revision": "master",
+      "expected_huggingface_revision": "0e0117387f39004a9016484a186a908917e22426",
+      "files": [
+        {
+          "path": "config.json",
+          "size_bytes": 301,
+          "sha256": "2366e7ccfec76cbc19cf3c4c1b9c5d901be336ca1e83f2d2292c9bff381b77a2"
+        },
+        {
+          "path": "model.safetensors",
+          "size_bytes": 15842368,
+          "sha256": "59d85f6af76a2c3b8240ea06cb21db4213b4eeca053f246b23e29cf832fc6bee"
+        }
+      ]
+    }
+  ],
+  "strict_native_load": {
+    "model_parameters": 24741376,
+    "tokenizer_parameters": 3958042,
+    "both_eval": true,
+    "device": "cpu"
+  },
+  "elapsed_seconds_including_download_and_load": 127.087,
+  "reproduce": "from kronos_ops.modelscope_loader import load_modelscope_pair; model, tokenizer = load_modelscope_pair('Kronos-small', cache_dir='./modelscope-cache')",
+  "scope": "Successful public SDK download and exact size/SHA-256 checks before strict local native loading. Only this Small/base-tokenizer pair was fetched live. Not a strict checkpoint-provider receipt, publisher authentication, latency benchmark, or universal redirect confinement test."
+}

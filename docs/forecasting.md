@@ -222,6 +222,127 @@ For the optional ONNX backend see [ONNX inference](onnx.md); for the
 evaluation helpers in `kronos_ops` see
 [Data and evaluation integrity](data-integrity.md).
 
+### Per-layer predictor features
+
+`Kronos.decode_s1(s1_ids, s2_ids, stamp, output_hidden_states=True)` returns
+`(s1_logits, context, hidden_states)`. `hidden_states` is a tuple with one
+`[batch, length, d_model]` tensor for each transformer block, in block order,
+before the final RMSNorm. `context` is the final normalized representation;
+`s1_logits` has shape `[batch, length, 2**s1_bits]`. The tuple excludes the
+embedding input and dependency head. Tensors retain their ordinary gradient
+history; use `model.eval()` and `torch.no_grad()` for frozen feature extraction.
+The default `False` returns the original `(s1_logits, context)` pair, without
+collecting intermediate tensors or changing arithmetic. Padding and timeframe
+conditioning keep the same input contract. The ONNX backend raises
+`NotImplementedError` when hidden states are requested.
+
+This implements [issue #2](https://github.com/itskaism/kronos-next/issues/2),
+with [josephway/Kronos](https://github.com/josephway/Kronos/commit/3438a2a37be5)
+as the API reference. Downstream statistical heads can use existing libraries
+such as scikit-learn; this option does not fit a probe or establish predictive
+quality.
+
+### Streaming path draws
+
+`iter_forecast_chunks(predictor, df, x_timestamp, y_timestamp, pred_len,
+sample_count=1000, chunk_size=16, seed=7)` yields `ForecastChunk` descriptors.
+Their `forecast` is a normal `ForecastResult`; `index`, `sample_offset`,
+`request_seed`, `total_samples` and `chunk_size` describe its location. Stopping
+iteration stops further draws. The iterator checks the input, checkpoint,
+normalization, sampling settings and ordering between chunks.
+
+Pass that iterator to `collect_forecast_chunks` to retain all paths, or to
+`summarize_forecast_chunks(chunks, kind="raw")` for a dictionary with float64
+`mean` and population `variance` arrays `[batch, horizon, 6]`, `sample_count`,
+`timestamps` and `metadata`. Set `kind="repaired"` for OHLC-repaired values.
+The summary retains at most one chunk; it does not compute exact quantiles.
+
+`forecast_in_chunks` uses the same iterator and preallocates its final arrays
+instead of retaining every part and concatenating another copy. Its default
+output limit remains **unbounded**. Set `max_output_bytes=...` on collection or
+`forecast_in_chunks` to cap the combined raw/repaired output arrays. This cap
+excludes temporary chunks, validation allocations and device workspace. A
+single-chunk request preserves the ordinary forecast receipt. Changing chunk
+size changes derived seeds and can change sampled paths.
+
+### Measuring ordinary forecast stages
+
+`python scripts/bench_forecast.py --device cpu --threads 1 --context 400
+--horizon 60 --samples 10 --cache on --repeats 7 --profile --json` measures
+the ordinary `KronosPredictor.forecast_batch` path. Specify local checkpoint
+directories with `--model` and `--tokenizer` for offline use. `--random-init`
+is an architecture-only smoke measurement, not trained-checkpoint evidence.
+
+The report keeps every uninstrumented latency sample, median/p95 and repeat
+count, model-loading setup time, checkpoint identities, source revision,
+hardware/framework details and process/device memory scope. `--profile` adds
+one separate synchronized diagnostic request: `tokenize`, first trunk
+`prefill`, later trunk `decode`, `detokenize`, plus separate dependency-head,
+sampling, hashing and candle-repair costs. `other_s` includes validation,
+normalization, allocation, transfer and harness overhead; stage timings are
+not mixed into the ordinary latency samples. CUDA synchronizes at stage
+boundaries, so instrumentation changes scheduling. `--trace path.json` writes
+a torch profiler trace for this additional request. Run the profiling harness
+serially: temporary instrumentation is process-local.
+
+### Repeated draws from one prepared input
+
+`prepared = predictor.prepare(df, x_timestamp, y_timestamp, pred_len,
+use_cache=True)` snapshots the validated input, normalization, timestamps and
+tokenizer encoding. `predictor.prepare_batch` accepts the ordinary batch input
+lists. Each `prepared.forecast(sample_count=..., seed=..., T=..., top_k=...,
+top_p=...)` owns new output/generation buffers. `use_cache=True` also retains
+one initial transformer/dependency prefill and copies only initialized prefix
+rows for each draw. With caching off, the input and encoding are reused while
+the ordinary uncached transformer route stays intact. Original input frames,
+timestamps and returned arrays may be changed without changing the snapshot.
+
+The context references the caller's original predictor; **keep its weights and
+constructor configuration fixed** until the context is closed. Do not train,
+mutate, or concurrently use its modules during preparation/draws. Ordinary
+parameter updates, parameter replacement, dtype/device moves and predictor
+context/clip/timeframe changes are checked and require a new preparation.
+Arbitrary private edits, including `.data` writes, remain outside this fixed
+state contract, as with `pin_checkpoint_identity()`. No weights are deep-copied
+and no process-wide lock registry is added. Eval modes are temporary and each
+submodule's original mode is restored. Draw workspace checks include retained
+prepared tensor storage once, including full prefill capacities, before forking
+new generation buffers. Use `with predictor.prepare(...) as
+prepared:` or `prepared.close()` to release cached tensors. ONNX is explicitly
+unsupported. New history, timestamps, horizon, timeframe or normalization
+settings require a new context.
+
+Checkpoint hashing and preparation are one-time setup costs. Compare with an
+ordinary predictor using `pin_checkpoint_identity()` as well as the unpinned
+API, so an encoding/prefill measurement does not attribute all hashing savings
+to preparation. `scripts/bench_prepared_forecast.py` records full CPU draw
+samples, setup separately, current weight hashes and exact raw-path/receipt
+fingerprints against a specified source checkout. Its parity workloads include
+short, sliding and truncated histories; actual checkpoint timing evidence is
+recorded with every sample rather than generalized to GPUs or forecast quality.
+
+A local CPU run on pinned Kronos-small/Tokenizer-base used 400 history rows,
+16 forecast steps, four paths, one thread, one warmup and five timed draws
+(PyTorch 2.13.0, Intel Xeon Platinum 8573C). Median draw latency in seconds:
+
+| Mode | Cache off | Cache on | One-time setup, off / on |
+|---|---:|---:|---:|
+| Main ordinary | 17.080 | 1.054 | 0 / 0 |
+| Revised ordinary | 15.755 | 0.849 | 0 / 0 |
+| Main with identity pinned | 17.156 | 0.880 | 0.108 / 0.113 |
+| Revised prepared input | 15.303 | 0.541 | 0.179 / 0.460 |
+
+Both revised modes were rerun after the retained-storage budget fix.
+These were sequential runs on a shared host while other CPU tests/builds ran.
+The broad overlapping cache-off ranges prevent a causal speed claim; all raw
+samples and loading/setup times are in
+[`evidence/benchmarks/prepared-cpu.json`](../evidence/benchmarks/prepared-cpu.json).
+For each cache mode, raw path bytes and complete serialized receipts matched
+`main` for the measured request and six short/sliding/truncated-history cases:
+42 comparisons across the three candidate modes. This establishes observed
+parity on those inputs, not universal cache bit identity or forecast quality.
+The evidence contains the exact command matrix and source/weight identities.
+
 ## 5. Example and visualization
 
 For a complete, runnable script that includes data loading, prediction, and plotting, please see [`examples/prediction_example.py`](../examples/prediction_example.py).
@@ -230,3 +351,22 @@ Add `--plot` to the [local XAUUSD command](#local-xauusd-examples) to compare
 observed and forecast closes from your own CSV. No bundled market plot is an
 XAUUSD training result. The OHLC-only variant is
 [`examples/prediction_wo_vol_example.py`](../examples/prediction_wo_vol_example.py).
+
+## Tokenizer reconstruction audit
+
+`kronos_ops.tokenizer_audit.audit_tokenizer(predictor, windows, timestamps,
+provenance={"synthetic": False, "source": "...", "split": "train"})` accepts
+raw `[windows, history, 6]` OHLCVA arrays and one ordered timestamp sequence per
+window. It checks the model/tokenizer pair and calls the predictor's own
+normalization helper after truncating to `max_context`. Both modules temporarily
+enter eval mode; every submodule's prior mode is restored, including on failure.
+Do not train or mutate their weights concurrently with this diagnostic.
+
+The JSON-safe result records per-channel normalized/raw MAE and RMSE, clipping
+and OHLC repair fractions, token frequencies/entropy, consumed-data hashes,
+current checkpoint identities, and caller-declared provenance. Set
+`absent_channels=("volume", "amount")` only for explicit zero sentinels; their
+metrics describe missing-data placeholders. `batch_size` controls temporary
+inference memory. Reconstruction on historical windows does not measure
+forecasting skill, and overlapping windows repeat observations. Fit any later
+representation or downstream model only on the designated training split.

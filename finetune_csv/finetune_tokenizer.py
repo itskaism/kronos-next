@@ -2,12 +2,8 @@ import os
 import sys
 import json
 import time
-import random
-import numpy as np
 import torch
 import torch.nn.functional as F
-from torch.utils.data import DataLoader
-from torch.utils.data.distributed import DistributedSampler
 from time import gmtime, strftime
 import datetime
 import logging
@@ -18,7 +14,8 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 sys.path.append("../")
 from model import KronosTokenizer
 from finetune.utils.training_utils import (
-    ValidationSampler, validation_mean, masked_reconstruction_loss, accumulating_microbatches, get_model_size,
+    training_data_loaders, validation_mean, masked_reconstruction_loss, accumulating_microbatches, get_model_size,
+    seed_libraries, format_time,
 )
 from finetune.utils.exact_resume import ExactResume, add_recovery_arguments, apply_recovery_arguments
 try:
@@ -31,18 +28,8 @@ from finetune_csv.multitimeframe import EPOCH_SEED_STRIDE
 
 
 def set_seed(seed: int, rank: int = 0):
-    actual_seed = seed
-    random.seed(actual_seed)
-    np.random.seed(actual_seed)
-    torch.manual_seed(actual_seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(actual_seed)
-        torch.backends.cudnn.deterministic = True
-        torch.backends.cudnn.benchmark = False
-
-
-def format_time(seconds: float) -> str:
-    return str(datetime.timedelta(seconds=int(seconds)))
+    # CSV historically uses the same base seed on every rank; keep that policy.
+    seed_libraries(seed)
 
 
 def setup_logging(exp_name: str, log_dir: str, rank: int = 0) -> logging.Logger:
@@ -93,68 +80,16 @@ def create_dataloaders(config):
     if not dist.is_available() or not dist.is_initialized() or dist.get_rank() == 0:
         print("Creating tokenizer training data loaders...")
     
-    train_dataset = CustomKlineDataset(
-        data_path=config.data_path,
-        data_type="train",
-        lookback_window=config.lookback_window,
-        predict_window=config.predict_window,
-        clip=config.clip,
-        seed=config.seed,
-        train_ratio=config.train_ratio,
-        val_ratio=config.val_ratio,
-        test_ratio=config.test_ratio,
-        split_mode=getattr(config, 'split_mode', 'ratio'),
-        train_end_time=getattr(config, 'train_end_time', None),
-        val_end_time=getattr(config, 'val_end_time', None),
-        test_end_time=getattr(config, 'test_end_time', None),
-        data_contract=getattr(config, 'data_contract', None),
-    )
-    
-    val_dataset = CustomKlineDataset(
-        data_path=config.data_path,
-        data_type="val",
-        lookback_window=config.lookback_window,
-        predict_window=config.predict_window,
-        clip=config.clip,
-        seed=config.seed + 1,
-        train_ratio=config.train_ratio,
-        val_ratio=config.val_ratio,
-        test_ratio=config.test_ratio,
-        split_mode=getattr(config, 'split_mode', 'ratio'),
-        train_end_time=getattr(config, 'train_end_time', None),
-        val_end_time=getattr(config, 'val_end_time', None),
-        test_end_time=getattr(config, 'test_end_time', None),
-        data_contract=getattr(config, 'data_contract', None),
-        boundary_context=getattr(config, 'boundary_context', True),
-    )
-    
-    use_ddp = dist.is_available() and dist.is_initialized()
-    train_sampler = DistributedSampler(train_dataset, num_replicas=dist.get_world_size() if use_ddp else 1,
-                                       rank=dist.get_rank() if use_ddp else 0, shuffle=True, seed=config.seed, drop_last=True)
-    val_sampler = ValidationSampler(val_dataset, num_replicas=dist.get_world_size(), rank=dist.get_rank()) if use_ddp else None
+    from finetune_csv.pooled_dataset import make_csv_dataset
+    train_dataset = make_csv_dataset(config, 'train')
+    val_dataset = make_csv_dataset(config, 'val')
 
-    train_loader = DataLoader(
-        train_dataset,
-        batch_size=config.batch_size,
-        shuffle=(train_sampler is None),
-        num_workers=config.num_workers,
-        pin_memory=True,
-        drop_last=True,
-        sampler=train_sampler,
-        generator=torch.Generator().manual_seed(config.seed),
-        persistent_workers=getattr(config, 'persistent_workers', False) and config.num_workers > 0,
-    )
-    
-    val_loader = DataLoader(
-        val_dataset,
-        batch_size=config.batch_size,
-        shuffle=False,
-        num_workers=config.num_workers,
-        pin_memory=True,
-        drop_last=False,
-        sampler=val_sampler,
-        generator=torch.Generator().manual_seed(config.seed + 1),
-        persistent_workers=getattr(config, 'persistent_workers', False) and config.num_workers > 0,
+    use_ddp = dist.is_available() and dist.is_initialized()
+    train_loader, val_loader, train_sampler, val_sampler = training_data_loaders(
+        train_dataset, val_dataset, batch_size=config.batch_size, seed=config.seed,
+        num_workers=config.num_workers, persistent_workers=getattr(config, 'persistent_workers', False),
+        world_size=dist.get_world_size() if use_ddp else 1,
+        rank=dist.get_rank() if use_ddp else 0, distributed_validation=use_ddp,
     )
     if len(train_loader) == 0:
         raise ValueError("Training split has no complete batch on this rank; supply more bars or explicitly reduce batch_size/window lengths")

@@ -51,6 +51,11 @@ class ReconstructionFixture(nn.Module):
 
 
 class PredictorFixture(nn.Module):
+    s1_bits = s2_bits = 2
+
+    def checkpoint_config(self):
+        return {"s1_bits": self.s1_bits, "s2_bits": self.s2_bits}
+
     def __init__(self):
         super().__init__()
         from model.module import DualHead
@@ -69,6 +74,11 @@ class PredictorFixture(nn.Module):
 
 
 class EncoderFixture(nn.Module):
+    s1_bits = s2_bits = 2
+
+    def checkpoint_config(self):
+        return {"s1_bits": self.s1_bits, "s2_bits": self.s2_bits}
+
     def encode(self, x, half):
         ids = x[:, :, 0].long()
         return ids, ids
