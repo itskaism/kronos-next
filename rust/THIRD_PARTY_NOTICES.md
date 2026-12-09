@@ -48,6 +48,6 @@ printed above apply to this implementation as well.
 
 ## Crates linked at build time
 
-`tch` and `torch-sys` 0.24.0 (MIT OR Apache-2.0), `serde`, `serde_json`, `thiserror` (MIT OR
+`tch` and `torch-sys` 0.26.0 (MIT OR Apache-2.0), `serde`, `serde_json`, `thiserror` (MIT OR
 Apache-2.0) and their dependencies, as pinned in `Cargo.lock`. libtorch itself is not distributed
 here; it comes from the PyTorch installation the build points at (BSD-3-Clause).

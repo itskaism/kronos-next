@@ -1,7 +1,7 @@
 # Disabled ZIP compatibility API
 
 This original, dependency-free crate implements only the signatures compiled by
-`tch` and `torch-sys` 0.24.0. It is **not** upstream zip 0.6.6 and contains none of
+`tch` and `torch-sys` 0.26.0. It is **not** upstream zip 0.6.6 and contains none of
 its parser, extractor, encryption or compression code. The package name/version
 satisfy those crates' unconditional `zip = "0.6"` requirements through the
 workspace's local `[patch.crates-io]` override. It is never published.

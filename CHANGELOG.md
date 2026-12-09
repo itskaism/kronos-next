@@ -19,6 +19,7 @@ repository.
 - Opt-in per-layer hidden states from native `decode_s1(..., output_hidden_states=True)` for feature extraction; the default returns the same pair of tensors and ONNX explicitly refuses the option (issue #2; reference: josephway/Kronos).
 - Ordinary forecasts can stream checked path chunks and population moments without retaining previous chunks. Collection preallocates its final arrays; the output cap is opt-in and remains unbounded by default.
 - Rust can stream bounded sample chunks from one loaded engine. The JSON client can collect them with reproducible chunk seeds and offsets.
+- Native builds can reuse the application's torch 2.13.0 installation on CPU or CUDA; a second libtorch installation is no longer required.
 - Optional ordinary-forecast stage profiling separates tokenization, initial prefill, subsequent decoding and detokenization in an additional instrumented run; uninstrumented latency samples and setup costs remain separate.
 - Native predictors can prepare one validated history/token snapshot for repeated draws, reusing the first prefill when caching is enabled. Contexts reference unchanged caller-owned models without copying weights or adding global locks.
 - A stdlib Rust process client runs independent forecast series in one native invocation and model load, with real-worker CI for batch results, optional channels, failures and cache transitions. Repeated calls reload checkpoints; this explicit offline interface does not replace `KronosPredictor`.

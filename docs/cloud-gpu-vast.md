@@ -209,8 +209,8 @@ the [checkpoint evidence verifier](checkpoint-evidence.md) and keep its receipt
 with the result before running offline inference/parity.
 
 For native Rust parity, follow [the Rust build and parity guide](../rust/README.md).
-The Rust dependency `tch 0.24.0` requires a separate **CUDA-enabled libtorch
-2.11.0**; the project's Python torch 2.13 is not a substitute. The ordinary
+The Rust dependency `tch 0.26.0` uses the same **CUDA-enabled torch 2.13.0**
+wheel as the project's Python environment. The ordinary
 GitHub Rust workflow intentionally uses CPU libtorch, so moving that workflow
 unchanged onto a GPU does not test native CUDA.
 

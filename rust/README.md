@@ -90,7 +90,7 @@ Fusing the rotary step and CUDA graphs are the next candidates.
 
 ## Disabled archive dependency
 
-`tch`/`torch-sys` 0.24.0 unconditionally depend on the old ZIP API. This workspace
+`tch`/`torch-sys` 0.26.0 unconditionally depend on the old ZIP API. This workspace
 patches that dependency to the original, dependency-free [`zip-disabled`](zip-disabled/README.md)
 compatibility crate. It rejects archive operations without parsing, decompressing,
 extracting or writing archive bytes. Upstream `zip` 0.6.6, `zstd-safe` 5.0.2 and
@@ -114,26 +114,20 @@ a suitable dependency; it is not a renamed copy or an advisory suppression.
 Requirements:
 
 - Rust stable; this increment was built and tested with rustc 1.96.0.
-- libtorch **2.11.0** exactly: `tch` 0.24.0 is pinned in `Cargo.toml`, and its `torch-sys` refuses
-  any other libtorch version at build time. The project environment (`.venv`) has torch 2.13, which
-  does not fit; use a separate one.
-
-The tested way to get libtorch is the PyTorch wheel in its own virtual environment, outside the
-repository (about 4.6 GB with the CUDA libraries):
+- libtorch **2.13.0** exactly: `tch` 0.26.0 is pinned in `Cargo.toml`; do not bypass
+  `torch-sys`'s version check. Use the existing project environment. From the repository root:
 
 ```bash
-python3.12 -m venv <torch211-env>
-<torch211-env>/bin/pip install torch==2.11.0
-export LIBTORCH=<torch211-env>/lib/python3.12/site-packages/torch
+export LIBTORCH="$(.venv/bin/python -c 'import pathlib,torch; print(pathlib.Path(torch.__file__).parent)')"
 unset LIBTORCH_USE_PYTORCH
 ```
 
 `LIBTORCH` names the folder that holds libtorch's `lib/` and `include/`. Leave
-`LIBTORCH_USE_PYTORCH` unset: with it, `torch-sys` asks the `python3` on `PATH` for its torch, which
-is usually not 2.11.0. The build scripts add libtorch's `lib/` to the runtime search path of the
+`LIBTORCH_USE_PYTORCH` unset so the build uses that exact folder rather than the
+interpreter on `PATH`. The build scripts add libtorch's `lib/` to the runtime search path of the
 binaries and tests, and keep `libtorch_cuda` linked when libtorch has it, so that libtorch
 registers its CUDA kernels; no `LD_LIBRARY_PATH` is needed. A CPU-only libtorch
-(`pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu`) builds and passes
+(`pip install torch==2.13.0 --index-url https://download.pytorch.org/whl/cpu`) builds and passes
 the unit tests and the CPU parity tests; CI uses it. `rust/rust-toolchain.toml` pins Rust 1.96.0.
 
 ```bash
@@ -442,8 +436,8 @@ series because the engine requires an explicit timeframe; use `forecast` for tho
 
 `kronos_ops.rust_client.forecast_rust` sends a whole JSON batch to one local
 `kronos-rs` invocation. This is useful when the caller needs the Rust executable
-without loading libtorch 2.11 into the Python process using torch 2.13, or when an
-offline job already stores inputs as JSON. It is not an in-process binding and
+in a separate process or when an offline job already stores inputs as JSON.
+It is not an in-process binding and
 does not replace `KronosPredictor` transparently.
 
 ```python
