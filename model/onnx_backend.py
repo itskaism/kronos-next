@@ -172,6 +172,8 @@ def load_local_checkpoint(directory, *, kind):
         if value.is_floating_point() and not torch.isfinite(value).all():
             raise ValueError(f"Nonfinite checkpoint tensor: {name}")
     module.load_state_dict(state, strict=True)
+    from kronos_ops.checkpoint_pairing import bind_local_checkpoint_pairing
+    bind_local_checkpoint_pairing(module, root, kind=kind)
     # Reject checkpoint replacement during a multi-read safetensors/bin load.
     if _sha(checkpoint.read_bytes()) != checkpoint_bytes_hash:
         raise ValueError("Checkpoint changed during loading")
@@ -331,6 +333,8 @@ def export_onnx_bundle(tokenizer_checkpoint, model_checkpoint, output_directory)
     """
     tokenizer, tokenizer_lineage = load_local_checkpoint(tokenizer_checkpoint, kind="tokenizer")
     model, model_lineage = load_local_checkpoint(model_checkpoint, kind="model")
+    from kronos_ops.checkpoint_pairing import require_pair
+    require_pair(model, tokenizer, model_source=model_checkpoint, tokenizer_source=tokenizer_checkpoint)
     if model.timeframes:
         raise ValueError("Timeframe-conditioned ONNX export is unsupported; use the PyTorch checkpoint")
     onnx = _optional("onnx")
@@ -572,7 +576,11 @@ class OnnxKronos(_EvalAdapter):
         super().__init__(sessions, manifest, config, provider, "model")
         self.s1_vocab_size = 2 ** self.s1_bits
 
-    def decode_s1(self, pre, post, stamp=None, padding_mask=None):
+    def decode_s1(self, pre, post, stamp=None, padding_mask=None, *, output_hidden_states=False):
+        if not isinstance(output_hidden_states, bool):
+            raise ValueError("output_hidden_states must be boolean")
+        if output_hidden_states:
+            raise NotImplementedError("ONNX decode_s1 does not expose per-layer hidden states; use the PyTorch backend.")
         self._tokens(pre, post)
         self._check_ids(pre, self.s1_bits)
         self._check_ids(post, self.s2_bits)

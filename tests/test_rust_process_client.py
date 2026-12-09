@@ -1,0 +1,167 @@
+"""Process/protocol controls; fixtures do not claim native model or performance parity."""
+import copy
+import json
+import os
+from pathlib import Path
+import sys
+
+import pytest
+
+from kronos_ops.rust_client import RustForecastError, forecast_rust
+
+
+def request():
+    return {'schema_version': 1, 'request_id': 'test',
+            'series': [{'id': 'fixture', 'timestamps': ['2024-01-01T00:00:00Z'],
+                        'values': [[1, 2, 0, 1, 0, 0]], 'future_timestamps': ['2024-01-01T01:00:00Z'],
+                        'sample_count': 3, 'seed': 17}]}
+
+
+def worker(tmp_path, mode='valid'):
+    binary = tmp_path / f'worker-{mode}'
+    binary.write_text(f'''#!{sys.executable}
+import json, sys, time
+mode = {mode!r}
+assert sys.argv[1] == 'forecast-json' and sys.argv[sys.argv.index('--request') + 1] == '-'
+payload = sys.stdin.buffer.read()
+req = json.loads(payload)
+if mode == 'failed':
+    print('deliberate fixture failure', file=sys.stderr)
+    sys.exit(7)
+if mode == 'timeout':
+    time.sleep(5)
+out = {{'schema_version':1, 'request_id':req['request_id'], 'columns':['open','high','low','close','volume','amount'], 'series':[]}}
+for spec in req['series']:
+    n, h = spec['sample_count'], len(spec['future_timestamps'])
+    out['series'].append({{'id':spec['id'],'timestamps':spec['future_timestamps'],
+        'mean':[[0.]*6 for _ in range(h)],
+        'raw_paths':[[[0.]*6 for _ in range(h)] for _ in range(n)],
+        'repaired_paths':[[[0.]*6 for _ in range(h)] for _ in range(n)]}})
+if mode == 'wrong_id': out['request_id'] = 'different'
+if mode == 'wrong_shape': out['series'][0]['raw_paths'].pop()
+if mode == 'nonfinite': out['series'][0]['mean'][0][0] = float('nan')
+print(json.dumps(out))
+''')
+    binary.chmod(0o755)
+    return binary
+
+
+@pytest.mark.parametrize('use_cache', [False, True])
+def test_real_process_roundtrip_and_input_immutability(tmp_path, use_cache):
+    data = request()
+    data['use_cache'] = use_cache
+    original = copy.deepcopy(data)
+    result = forecast_rust(data, executable=worker(tmp_path), model_dir=tmp_path, tokenizer_dir=tmp_path)
+    assert data == original
+    assert len(result['series'][0]['raw_paths']) == 3
+
+
+@pytest.mark.parametrize('mode,match', [('failed', 'exited 7'), ('wrong_id', 'request_id'),
+                                      ('wrong_shape', 'sample count'),
+                                      ('nonfinite', 'invalid/nonfinite JSON')])
+def test_worker_failures_or_unrelated_results_are_rejected(tmp_path, mode, match):
+    with pytest.raises(RustForecastError, match=match):
+        forecast_rust(request(), executable=worker(tmp_path, mode), model_dir=tmp_path, tokenizer_dir=tmp_path)
+
+
+def test_timeout_is_not_returned_as_success(tmp_path):
+    with pytest.raises(TimeoutError, match='timeout'):
+        forecast_rust(request(), executable=worker(tmp_path, 'timeout'), model_dir=tmp_path,
+                      tokenizer_dir=tmp_path, timeout=.1)
+
+
+@pytest.mark.parametrize('change', [{'device': 'mps'}, {'max_context': 0}, {'clip': float('nan')}, {'timeout': 0}])
+def test_invalid_execution_options_fail_before_process(tmp_path, change):
+    with pytest.raises(ValueError):
+        forecast_rust(request(), executable=tmp_path / 'absent', model_dir=tmp_path, tokenizer_dir=tmp_path, **change)
+
+
+@pytest.fixture(scope='module')
+def native_checkpoints(tmp_path_factory):
+    model = os.environ.get('KRONOS_RUST_TEST_MODEL')
+    tokenizer = os.environ.get('KRONOS_RUST_TEST_TOKENIZER')
+    if model or tokenizer:
+        if not (model and tokenizer):
+            pytest.fail('Provide both native test checkpoint directories or neither')
+        return model, tokenizer
+    import torch
+    from tests.test_core_numerics import tiny_pair
+    root = tmp_path_factory.mktemp('rust-native-checkpoints')
+    with torch.random.fork_rng():
+        torch.manual_seed(23)
+        model, tokenizer = tiny_pair(dropout=0.)
+    model.save_pretrained(root / 'model')
+    tokenizer.save_pretrained(root / 'tokenizer')
+    return root / 'model', root / 'tokenizer'
+
+
+@pytest.mark.skipif(not os.environ.get('KRONOS_RUST_BIN'), reason='Requires a compiled native worker')
+@pytest.mark.parametrize('use_cache', [False, True])
+def test_actual_native_worker_roundtrip(native_checkpoints, use_cache):
+    model, tokenizer = native_checkpoints
+    options = {'executable': os.environ['KRONOS_RUST_BIN'], 'model_dir': model,
+               'tokenizer_dir': tokenizer, 'max_context': 6}
+    data = request()
+    data['use_cache'] = use_cache
+    first = data['series'][0]
+    first['timestamps'] = [f'2024-01-01T0{hour}:00:00Z' for hour in range(4)]
+    first['values'] = [[100 + i, 102 + i, 99 + i, 101 + i, 0, 0] for i in range(4)]
+    # Four history rows and five future rows cross the six-row cache boundary.
+    first['future_timestamps'] = [f'2024-01-01T0{hour}:00:00Z' for hour in range(4, 9)]
+    second = copy.deepcopy(first)
+    second.update(id='fixture-second', seed=19)
+    data['series'].append(second)
+    actual = forecast_rust(data, **options)
+    assert actual == forecast_rust(data, **options)
+    assert len(actual['series']) == 2
+    assert all(len(row['raw_paths']) == 3 for row in actual['series'])
+    data['series'].reverse()
+    reversed_result = forecast_rust(data, **options)
+    assert {row['id']: row for row in actual['series']} == {row['id']: row for row in reversed_result['series']}
+
+
+@pytest.mark.skipif(not os.environ.get('KRONOS_RUST_BIN'), reason='Requires a compiled native worker')
+@pytest.mark.parametrize('width', [4, 5, 6])
+@pytest.mark.parametrize('use_cache', [False, True])
+def test_native_optional_channels_match_explicit_imputation(native_checkpoints, width, use_cache):
+    model, tokenizer = native_checkpoints
+    options = {'executable': os.environ['KRONOS_RUST_BIN'], 'model_dir': model,
+               'tokenizer_dir': tokenizer, 'max_context': 6}
+    data = request()
+    data['use_cache'] = use_cache
+    data['series'][0]['values'] = [[100, 102, 99, 101, 2, 777][:width]]
+    explicit = copy.deepcopy(data)
+    if width == 4:
+        explicit['series'][0]['values'][0] += [0, 0]
+    elif width == 5:
+        explicit['series'][0]['values'][0] += [201]
+    assert forecast_rust(data, **options) == forecast_rust(explicit, **options)
+
+
+@pytest.mark.skipif(not os.environ.get('KRONOS_RUST_BIN'), reason='Requires a compiled native worker')
+@pytest.mark.parametrize('change', ['timestamps', 'columns', 'sampling', 'allocation'])
+def test_native_errors_reach_the_client(native_checkpoints, change):
+    model, tokenizer = native_checkpoints
+    data = request()
+    row = data['series'][0]
+    if change == 'timestamps': row['future_timestamps'] = row['timestamps']
+    elif change == 'columns': row['values'] = [[1, 2, 3]]
+    elif change == 'sampling': row['sampling'] = {'top_p': -1}
+    else: row['sample_count'] = 2_000_000
+    with pytest.raises(RustForecastError, match='exited'):
+        forecast_rust(data, executable=os.environ['KRONOS_RUST_BIN'], model_dir=model, tokenizer_dir=tokenizer)
+
+
+def test_batch_starts_exactly_one_worker(tmp_path, monkeypatch):
+    import subprocess
+    real_run = subprocess.run
+    calls = []
+    def counted(*args, **kwargs):
+        calls.append(args[0])
+        return real_run(*args, **kwargs)
+    monkeypatch.setattr(subprocess, 'run', counted)
+    data = request()
+    other = copy.deepcopy(data['series'][0]); other['id'] = 'second'
+    data['series'].append(other)
+    result = forecast_rust(data, executable=worker(tmp_path), model_dir=tmp_path, tokenizer_dir=tmp_path)
+    assert len(calls) == 1 and len(result['series']) == 2

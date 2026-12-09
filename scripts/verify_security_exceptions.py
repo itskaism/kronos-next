@@ -34,14 +34,15 @@ _CONTAINMENT_KEYS = frozenset(
     {"advisory_id", "forbidden_api_prefixes", "roots"}
 )
 _REVIEWED_REFLECTION_FILES = {
+    "kronos_ops/checkpoint_pairing.py": "82ebe5601c5ffc0f5c1bc3b5487ce5a64d884a0c4db0063d0ff5e4259ff5740e",
     "kronos_ops/__init__.py": "86ecc9e6239a6d4e33a8b4ec07fe87ba137946742822f91a9b4fd7178352429f",
     "kronos_ops/dukascopy_node/process_owner.py": "bb793478b67a78f7f7034264dc04ba3f88a33918804efa330eead45aebc91852",
     "kronos_ops/experiment_matrix.py": "7f9b8d1c8fbacd5c59c433e305c41ac07c5dd7d1b242f818084628c57ba179f2",
     "kronos_ops/forecast_receipt.py": "3e859828183f305b8b033baa8ab4929a3986db545838ff17438e576eeb813aa3",
     "kronos_ops/local_io.py": "648414df72b6bb2ea9da78a96e5f6ab0994d61776ba4390343b3caf3087d051f",
     "kronos_ops/research_training.py": "14e2727d12358387c19781f0554cc31a6725c99e9c0bbe9be4ded830ce90cab7",
-    "model/kronos.py": "cb59610148a615df18746c13a7467e993bb0aefa7e991048033a2bdeb7aabed4",
-    "model/onnx_backend.py": "9a7ee9de5dff2cee437373d6f575a800ca9f1e591d816aa854ae2a490fef9f64",
+    "model/kronos.py": "f7f634bfb396f57956bf3ad14982c576fb214b1ee4b4a2763ea2e2ad184be313",
+    "model/onnx_backend.py": "188bf728db280c45422dfbee8a477fa8e3869a1efb0d87c02792867fd92fc8b8",
 }
 _RESTRICTED_REFLECTION_NAMES = frozenset(
     {

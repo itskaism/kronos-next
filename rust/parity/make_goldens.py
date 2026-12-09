@@ -173,6 +173,11 @@ def run_forecast(predictor, bars, case, uniforms):
         "norm_std": torch.tensor(normalization["std"], dtype=torch.float32),
         "x_norm": capture.args[0].cpu().contiguous(),
     }
+    levels = np.array([0.0, 0.1, 0.5, 0.9, 1.0], dtype=np.float64)
+    tensors["quantile_levels"] = torch.from_numpy(levels)
+    for kind in ("raw", "repaired"):
+        tensors[f"quantiles_{kind}"] = torch.from_numpy(np.quantile(
+            tensors[kind].numpy(), levels, axis=0, method="linear"))
     if uniforms is not None:
         if recorder.position != len(uniforms):
             raise SystemExit(f"{case['name']}: used {recorder.position} of {len(uniforms)} uniforms")

@@ -33,6 +33,7 @@ repository.
 
 ### Fixed
 
+- `KronosPredictor` refuses model/tokenizer token-width mismatches at construction, before either module moves to a device.
 - Rust builds remove upstream `zip` and its compression dependencies through a dependency-free archive-rejecting compatibility crate; the seven advisory exceptions are removed. `serde_json` is upgraded to 1.0.157 for RUSTSEC-2026-0649/0650. Engine safetensors loading is unchanged; tch NPZ and automatic libtorch archive extraction are unsupported.
 
 - Chunked forecasting sizes requests from the history actually consumed by the predictor, capped at `max_context`. Older rows no longer reduce chunk capacity or cause false workspace/token-slot rejections. Corrected chunk partitions can change sampled paths for the same seed on long inputs.

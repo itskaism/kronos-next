@@ -242,13 +242,23 @@ impl Engine {
                 "Timestamps must be unique and increasing, the forecast after the context.",
             );
         }
-        if req.sample_count * (history + req.pred_len + self.max_context) > TOKEN_SLOT_BOUND {
+        let slots = (req.sample_count as u128)
+            .saturating_mul(history as u128 + req.pred_len as u128 + self.max_context as u128);
+        if slots > TOKEN_SLOT_BOUND as u128 {
             return request("Forecast request exceeds the 2,000,000 token-slot allocation bound.");
         }
         let c = &self.model.config;
-        let workspace = req.sample_count * self.max_context * c.d_model * (2 * c.n_layers + 8) * 4
-            + history * self.tokenizer.config.d_model * 32;
-        if workspace > WORKSPACE_BOUND {
+        let workspace = (req.sample_count as u128)
+            .saturating_mul(self.max_context as u128)
+            .saturating_mul(c.d_model as u128)
+            .saturating_mul(2 * c.n_layers as u128 + 8)
+            .saturating_mul(4)
+            .saturating_add(
+                (history as u128)
+                    .saturating_mul(self.tokenizer.config.d_model as u128)
+                    .saturating_mul(32),
+            );
+        if workspace > WORKSPACE_BOUND as u128 {
             return request("Forecast request exceeds the 1 GiB estimated workspace bound.");
         }
         Ok(history)

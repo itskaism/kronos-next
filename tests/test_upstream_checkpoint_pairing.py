@@ -11,7 +11,7 @@ import pytest
 
 from finetune_csv.config_loader import CustomFinetuneConfig
 from kronos_ops.checkpoint_pairing import PUBLISHED_PAIRS, published_name, published_pair_problem, require_pair
-from model import Kronos, KronosTokenizer
+from model import Kronos, KronosPredictor, KronosTokenizer
 from tests.test_core_numerics import tiny_pair
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,6 +68,16 @@ def test_models_with_equal_token_widths_pass_and_wrong_names_still_fail():
     with pytest.raises(ValueError, match="Kronos-small was released with Kronos-Tokenizer-base"):
         require_pair(model, tokenizer, model_source="NeoQuasar/Kronos-small",
                      tokenizer_source="NeoQuasar/Kronos-Tokenizer-2k")
+
+
+@pytest.mark.parametrize("changed_width", ["s1_bits", "s2_bits"])
+def test_predictor_checks_pair_before_device_transfer(monkeypatch, changed_width):
+    model, tokenizer = tiny_pair()
+    setattr(tokenizer, changed_width, 3)
+    monkeypatch.setattr(model, "to", lambda *args: pytest.fail("must refuse before a device move"))
+    monkeypatch.setattr(tokenizer, "to", lambda *args: pytest.fail("must refuse before a device move"))
+    with pytest.raises(ValueError, match="different token widths"):
+        KronosPredictor(model, tokenizer, device="cpu")
 
 
 @pytest.mark.parametrize("s1,s2", [(3, 2), (2, 3)])

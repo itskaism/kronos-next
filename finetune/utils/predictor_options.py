@@ -65,6 +65,20 @@ def bind_predictor_options(model, config):
     return policy
 
 
+
+def bind_frozen_tokenizer(model, tokenizer):
+    """Bind export token semantics once; exact-resume already identifies the tokenizer."""
+    from kronos_ops.checkpoint_pairing import require_pair
+    from kronos_ops.state_identity import constructor_config_digest, state_digest
+    module = model.module if hasattr(model, "module") else model
+    require_pair(module, tokenizer)
+    if tokenizer.training or any(parameter.requires_grad for parameter in tokenizer.parameters()):
+        raise ValueError("Predictor training must bind a frozen eval-mode tokenizer")
+    module._training_tokenizer_pair = {
+        "tokenizer_state_sha256": state_digest(tokenizer),
+        "tokenizer_config_sha256": constructor_config_digest(tokenizer),
+    }
+
 def predictor_forward(model, first, second, stamps, s1_targets, *, policy):
     """S2 conditions on the same step's true or sampled S1, never another row."""
     if policy == "sampled":

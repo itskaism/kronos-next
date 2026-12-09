@@ -1,0 +1,1313 @@
+{
+  "baseline_revision": "7c735f650485ab24681ae95f0a71538f02ad3185",
+  "benchmark_script_sha256": "68ddcf3a9173847c2c36b49ecbefc96d98189427bf27bd8cb35543dcc158c5ce",
+  "candidate_retest": "Both revised modes were fully rerun after the retained-storage guard fix, including five timings and six parity cases per cache mode. Baseline data is unchanged; its benchmark script predates only the tiny max_context1/2 parity-history clamp, which does not affect this max_context512 workload.",
+  "checkpoint_artifacts": "Pinned Kronos-small and Kronos-Tokenizer-base from evidence/checkpoint-manifest.json; full file sizes/SHA256 checked locally against that manifest. No provider-verification receipt claimed.",
+  "comparisons": [
+    {
+      "baseline": "main-ordinary",
+      "cache": "off",
+      "candidate": "revised-ordinary",
+      "parity_cases_equal": 6,
+      "raw_paths_and_complete_receipts_bit_identical": true,
+      "timing_workload_equal": true
+    },
+    {
+      "baseline": "main-ordinary",
+      "cache": "off",
+      "candidate": "main-pinned",
+      "parity_cases_equal": 6,
+      "raw_paths_and_complete_receipts_bit_identical": true,
+      "timing_workload_equal": true
+    },
+    {
+      "baseline": "main-ordinary",
+      "cache": "off",
+      "candidate": "revised-prepared",
+      "parity_cases_equal": 6,
+      "raw_paths_and_complete_receipts_bit_identical": true,
+      "timing_workload_equal": true
+    },
+    {
+      "baseline": "main-ordinary",
+      "cache": "on",
+      "candidate": "revised-ordinary",
+      "parity_cases_equal": 6,
+      "raw_paths_and_complete_receipts_bit_identical": true,
+      "timing_workload_equal": true
+    },
+    {
+      "baseline": "main-ordinary",
+      "cache": "on",
+      "candidate": "main-pinned",
+      "parity_cases_equal": 6,
+      "raw_paths_and_complete_receipts_bit_identical": true,
+      "timing_workload_equal": true
+    },
+    {
+      "baseline": "main-ordinary",
+      "cache": "on",
+      "candidate": "revised-prepared",
+      "parity_cases_equal": 6,
+      "raw_paths_and_complete_receipts_bit_identical": true,
+      "timing_workload_equal": true
+    }
+  ],
+  "dataset": "tests/data/synthetic_financial.py; invented OHLCVA bars for timing and parity, not forecast-quality evaluation.",
+  "interpretation": "Sequential measurements on a shared CPU host. Other CPU tests/builds ran concurrently. Broad cache-off timing ranges prevent a causal performance claim. Setup is outside repeated-draw latency and reported separately. No GPU speed or forecast-quality claim.",
+  "prepared_source_sha256": "d10a41df415f2e165445a3d08b23e1e2f0da108ae90b41a3f9a7901a7a802fae",
+  "purpose": "Review evidence for PR #41: native predictor preparation without inference sessions.",
+  "reproduction": {
+    "base_checkout": "git worktree add /tmp/kronos-baseline 7c735f650485ab24681ae95f0a71538f02ad3185",
+    "command_template": "python scripts/bench_prepared_forecast.py --source-root SOURCE_ROOT --model MODEL_DIR --tokenizer TOKENIZER_DIR --mode MODE --cache CACHE --context 400 --horizon 16 --samples 4 --repeats 5 --warmup 1 --threads 1 --seed 7 --output OUTPUT.json",
+    "environment": "OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 HF_HUB_OFFLINE=1; frozen project environment.",
+    "matrix": "CACHE=off,on; SOURCE_ROOT=baseline with MODE=ordinary,pinned; SOURCE_ROOT=this checkout with MODE=ordinary,prepared."
+  },
+  "revised_source_revision": "0a5afd46c60c82811677f5c9f230bad7bca98478",
+  "runs": {
+    "main-ordinary-off": {
+      "benchmark_script_sha256": "6ea5484df27ad65fdab269c3b9edfdc97b9c59da882ee7d141ddc5ce6ad898d9",
+      "cache": "off",
+      "checkpoints": {
+        "model": {
+          "class": "Kronos",
+          "kind": "current_state_dict_sha256",
+          "sha256": "868182deba1abb899522a3ba70b1c6189e956179576fcf3823ec0cab90d1dee9"
+        },
+        "tokenizer": {
+          "class": "KronosTokenizer",
+          "kind": "current_state_dict_sha256",
+          "sha256": "8392342395cd4df7548fcd9d0ee425d845227c3b99276adb9f5ad9d0a657691a"
+        }
+      },
+      "context": 400,
+      "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "device": "cpu",
+      "dtype": "float32",
+      "horizon": 16,
+      "limitations": [
+        "Shared host; no CPU affinity or GPU measurement.",
+        "Synthetic history and real local checkpoint weights; no predictive-quality claim."
+      ],
+      "load_average_1min": 2.6337890625,
+      "max_context": 512,
+      "measured_paths": {
+        "raw_dtype": "float32",
+        "raw_paths_sha256": "de1f929b2b4621b51c2714d2dfc716f3925237a3e7f458fb5084c32ab5b3746c",
+        "raw_shape": [
+          1,
+          4,
+          16,
+          6
+        ],
+        "receipt_sha256": "e1fe52645d0a62af8a0221bf7e98811180568a5d5a4e7e735e7d76448bafb005"
+      },
+      "median_s": 17.079746562000082,
+      "mode": "ordinary",
+      "model_load_s": 1.1230352449999828,
+      "model_source_sha256": "cb59610148a615df18746c13a7467e993bb0aefa7e991048033a2bdeb7aabed4",
+      "one_time_setup_s": 0.0,
+      "parity": [
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "944333da7e93ec36c4198905b3a27822c7e3e8990d7adc07cd4600b651fa217a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "5d468e16aedf3a620dd104560a360b3489366ac3711f9e96244c85e66669dc37",
+          "seed": 7
+        },
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "6957f2b87bf837006ce6b8f9cff7d522b3749d3bb487299c9f485ab7636d9ff5",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "e07b87b259e2668fcce5f3e000cae7dad923fa2e9b5e8c66076fd4660682589c",
+          "seed": 19
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "38f376d32b6908dbe6e8a0bf767f880541747146c1f5962178a84bea289bab39",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "c26eb1dd02521e4849d49511f124172382ac8679d0019e888334cd0c29448445",
+          "seed": 7
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "adb37a5a0aef795875da3f316ee91a38324e0a0c3d4426d0ef028e060daa8ccd",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "088ec319a2114d5847c20e7a489a7599a4b9560908c10ae5e9f2b783f7779649",
+          "seed": 19
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "fced8c1e2e8918604b8ed0d2eceecdf96a7fb69120826a8abd2b802a23f739f9",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "e1981a8aa23f51a5693233c40e4ac518408455590d73baad521a15c3b11cb10c",
+          "seed": 7
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "637d01fcf2bad4907eedf90d9e6dc898986a8c92c0415d7f85c2e06619422d2a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "f762b921a2d25bb2cb21d7db7671b65c8920e1374a3482274f1bd985372a3520",
+          "seed": 19
+        }
+      ],
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "python": "3.12.16",
+      "repeats": 5,
+      "samples": 4,
+      "sampling": {
+        "T": 1.0,
+        "sample_count": 4,
+        "seed": 7,
+        "top_k": 0,
+        "top_p": 0.9,
+        "verbose": false
+      },
+      "schema_version": 1,
+      "scope": "Full CPU draw including path transfer/metadata; model load and one-time setup separately recorded.",
+      "seconds": [
+        17.079746562000082,
+        16.293208069000002,
+        18.491341072999944,
+        17.635612772999934,
+        16.517260795000084
+      ],
+      "source_dirty": false,
+      "source_revision": "7c735f650485ab24681ae95f0a71538f02ad3185",
+      "threads": 1,
+      "torch": "2.13.0+cu130",
+      "warmup": 1
+    },
+    "main-ordinary-on": {
+      "benchmark_script_sha256": "6ea5484df27ad65fdab269c3b9edfdc97b9c59da882ee7d141ddc5ce6ad898d9",
+      "cache": "on",
+      "checkpoints": {
+        "model": {
+          "class": "Kronos",
+          "kind": "current_state_dict_sha256",
+          "sha256": "868182deba1abb899522a3ba70b1c6189e956179576fcf3823ec0cab90d1dee9"
+        },
+        "tokenizer": {
+          "class": "KronosTokenizer",
+          "kind": "current_state_dict_sha256",
+          "sha256": "8392342395cd4df7548fcd9d0ee425d845227c3b99276adb9f5ad9d0a657691a"
+        }
+      },
+      "context": 400,
+      "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "device": "cpu",
+      "dtype": "float32",
+      "horizon": 16,
+      "limitations": [
+        "Shared host; no CPU affinity or GPU measurement.",
+        "Synthetic history and real local checkpoint weights; no predictive-quality claim."
+      ],
+      "load_average_1min": 3.84228515625,
+      "max_context": 512,
+      "measured_paths": {
+        "raw_dtype": "float32",
+        "raw_paths_sha256": "de1f929b2b4621b51c2714d2dfc716f3925237a3e7f458fb5084c32ab5b3746c",
+        "raw_shape": [
+          1,
+          4,
+          16,
+          6
+        ],
+        "receipt_sha256": "2db85dd718c5cce720c6fa422f8c12ca3301d2e21d11f947563fa325dd7a8e83"
+      },
+      "median_s": 1.054352402999939,
+      "mode": "ordinary",
+      "model_load_s": 0.6789470960000017,
+      "model_source_sha256": "cb59610148a615df18746c13a7467e993bb0aefa7e991048033a2bdeb7aabed4",
+      "one_time_setup_s": 0.0,
+      "parity": [
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "944333da7e93ec36c4198905b3a27822c7e3e8990d7adc07cd4600b651fa217a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "94e75d699bb87a52c8c423dc7c1c691847d4b35a6c76a43343021f581ac363d4",
+          "seed": 7
+        },
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "6957f2b87bf837006ce6b8f9cff7d522b3749d3bb487299c9f485ab7636d9ff5",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "1dc2ff6f916782847ff8be8d77ecbae0813d270269a476c69b6184109a8c5471",
+          "seed": 19
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "38f376d32b6908dbe6e8a0bf767f880541747146c1f5962178a84bea289bab39",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "3570af375a28fbd445335e1b6322c9baf20628f47a5546914904598366355ad1",
+          "seed": 7
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "adb37a5a0aef795875da3f316ee91a38324e0a0c3d4426d0ef028e060daa8ccd",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "9ae61a5b741b88b5264eb32b9a81cb002b667eba6d7a86fc538569c60b27b352",
+          "seed": 19
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "fced8c1e2e8918604b8ed0d2eceecdf96a7fb69120826a8abd2b802a23f739f9",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "556e364c3e659910212bb58a926691edac1c7e129382dc55b8832f1552138999",
+          "seed": 7
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "637d01fcf2bad4907eedf90d9e6dc898986a8c92c0415d7f85c2e06619422d2a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "8ed483c6fb4909226c0e81b87fbe1219d1f60dfa89346751192d2e1246dbd775",
+          "seed": 19
+        }
+      ],
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "python": "3.12.16",
+      "repeats": 5,
+      "samples": 4,
+      "sampling": {
+        "T": 1.0,
+        "sample_count": 4,
+        "seed": 7,
+        "top_k": 0,
+        "top_p": 0.9,
+        "verbose": false
+      },
+      "schema_version": 1,
+      "scope": "Full CPU draw including path transfer/metadata; model load and one-time setup separately recorded.",
+      "seconds": [
+        0.8988775169998462,
+        1.3279361370000515,
+        0.8487676180000108,
+        1.131798776000096,
+        1.054352402999939
+      ],
+      "source_dirty": false,
+      "source_revision": "7c735f650485ab24681ae95f0a71538f02ad3185",
+      "threads": 1,
+      "torch": "2.13.0+cu130",
+      "warmup": 1
+    },
+    "main-pinned-off": {
+      "benchmark_script_sha256": "6ea5484df27ad65fdab269c3b9edfdc97b9c59da882ee7d141ddc5ce6ad898d9",
+      "cache": "off",
+      "checkpoints": {
+        "model": {
+          "class": "Kronos",
+          "kind": "current_state_dict_sha256",
+          "sha256": "868182deba1abb899522a3ba70b1c6189e956179576fcf3823ec0cab90d1dee9"
+        },
+        "tokenizer": {
+          "class": "KronosTokenizer",
+          "kind": "current_state_dict_sha256",
+          "sha256": "8392342395cd4df7548fcd9d0ee425d845227c3b99276adb9f5ad9d0a657691a"
+        }
+      },
+      "context": 400,
+      "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "device": "cpu",
+      "dtype": "float32",
+      "horizon": 16,
+      "limitations": [
+        "Shared host; no CPU affinity or GPU measurement.",
+        "Synthetic history and real local checkpoint weights; no predictive-quality claim."
+      ],
+      "load_average_1min": 4.01611328125,
+      "max_context": 512,
+      "measured_paths": {
+        "raw_dtype": "float32",
+        "raw_paths_sha256": "de1f929b2b4621b51c2714d2dfc716f3925237a3e7f458fb5084c32ab5b3746c",
+        "raw_shape": [
+          1,
+          4,
+          16,
+          6
+        ],
+        "receipt_sha256": "e1fe52645d0a62af8a0221bf7e98811180568a5d5a4e7e735e7d76448bafb005"
+      },
+      "median_s": 17.155677562999927,
+      "mode": "pinned",
+      "model_load_s": 0.4311099840001589,
+      "model_source_sha256": "cb59610148a615df18746c13a7467e993bb0aefa7e991048033a2bdeb7aabed4",
+      "one_time_setup_s": 0.1084351950000837,
+      "parity": [
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "944333da7e93ec36c4198905b3a27822c7e3e8990d7adc07cd4600b651fa217a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "5d468e16aedf3a620dd104560a360b3489366ac3711f9e96244c85e66669dc37",
+          "seed": 7
+        },
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "6957f2b87bf837006ce6b8f9cff7d522b3749d3bb487299c9f485ab7636d9ff5",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "e07b87b259e2668fcce5f3e000cae7dad923fa2e9b5e8c66076fd4660682589c",
+          "seed": 19
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "38f376d32b6908dbe6e8a0bf767f880541747146c1f5962178a84bea289bab39",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "c26eb1dd02521e4849d49511f124172382ac8679d0019e888334cd0c29448445",
+          "seed": 7
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "adb37a5a0aef795875da3f316ee91a38324e0a0c3d4426d0ef028e060daa8ccd",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "088ec319a2114d5847c20e7a489a7599a4b9560908c10ae5e9f2b783f7779649",
+          "seed": 19
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "fced8c1e2e8918604b8ed0d2eceecdf96a7fb69120826a8abd2b802a23f739f9",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "e1981a8aa23f51a5693233c40e4ac518408455590d73baad521a15c3b11cb10c",
+          "seed": 7
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "637d01fcf2bad4907eedf90d9e6dc898986a8c92c0415d7f85c2e06619422d2a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "f762b921a2d25bb2cb21d7db7671b65c8920e1374a3482274f1bd985372a3520",
+          "seed": 19
+        }
+      ],
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "python": "3.12.16",
+      "repeats": 5,
+      "samples": 4,
+      "sampling": {
+        "T": 1.0,
+        "sample_count": 4,
+        "seed": 7,
+        "top_k": 0,
+        "top_p": 0.9,
+        "verbose": false
+      },
+      "schema_version": 1,
+      "scope": "Full CPU draw including path transfer/metadata; model load and one-time setup separately recorded.",
+      "seconds": [
+        17.155677562999927,
+        15.803004241999815,
+        18.153722251999852,
+        19.323237734999793,
+        16.42646304999994
+      ],
+      "source_dirty": false,
+      "source_revision": "7c735f650485ab24681ae95f0a71538f02ad3185",
+      "threads": 1,
+      "torch": "2.13.0+cu130",
+      "warmup": 1
+    },
+    "main-pinned-on": {
+      "benchmark_script_sha256": "6ea5484df27ad65fdab269c3b9edfdc97b9c59da882ee7d141ddc5ce6ad898d9",
+      "cache": "on",
+      "checkpoints": {
+        "model": {
+          "class": "Kronos",
+          "kind": "current_state_dict_sha256",
+          "sha256": "868182deba1abb899522a3ba70b1c6189e956179576fcf3823ec0cab90d1dee9"
+        },
+        "tokenizer": {
+          "class": "KronosTokenizer",
+          "kind": "current_state_dict_sha256",
+          "sha256": "8392342395cd4df7548fcd9d0ee425d845227c3b99276adb9f5ad9d0a657691a"
+        }
+      },
+      "context": 400,
+      "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "device": "cpu",
+      "dtype": "float32",
+      "horizon": 16,
+      "limitations": [
+        "Shared host; no CPU affinity or GPU measurement.",
+        "Synthetic history and real local checkpoint weights; no predictive-quality claim."
+      ],
+      "load_average_1min": 2.916015625,
+      "max_context": 512,
+      "measured_paths": {
+        "raw_dtype": "float32",
+        "raw_paths_sha256": "de1f929b2b4621b51c2714d2dfc716f3925237a3e7f458fb5084c32ab5b3746c",
+        "raw_shape": [
+          1,
+          4,
+          16,
+          6
+        ],
+        "receipt_sha256": "2db85dd718c5cce720c6fa422f8c12ca3301d2e21d11f947563fa325dd7a8e83"
+      },
+      "median_s": 0.8795960859999923,
+      "mode": "pinned",
+      "model_load_s": 0.47128366000015376,
+      "model_source_sha256": "cb59610148a615df18746c13a7467e993bb0aefa7e991048033a2bdeb7aabed4",
+      "one_time_setup_s": 0.11318285499987724,
+      "parity": [
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "944333da7e93ec36c4198905b3a27822c7e3e8990d7adc07cd4600b651fa217a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "94e75d699bb87a52c8c423dc7c1c691847d4b35a6c76a43343021f581ac363d4",
+          "seed": 7
+        },
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "6957f2b87bf837006ce6b8f9cff7d522b3749d3bb487299c9f485ab7636d9ff5",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "1dc2ff6f916782847ff8be8d77ecbae0813d270269a476c69b6184109a8c5471",
+          "seed": 19
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "38f376d32b6908dbe6e8a0bf767f880541747146c1f5962178a84bea289bab39",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "3570af375a28fbd445335e1b6322c9baf20628f47a5546914904598366355ad1",
+          "seed": 7
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "adb37a5a0aef795875da3f316ee91a38324e0a0c3d4426d0ef028e060daa8ccd",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "9ae61a5b741b88b5264eb32b9a81cb002b667eba6d7a86fc538569c60b27b352",
+          "seed": 19
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "fced8c1e2e8918604b8ed0d2eceecdf96a7fb69120826a8abd2b802a23f739f9",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "556e364c3e659910212bb58a926691edac1c7e129382dc55b8832f1552138999",
+          "seed": 7
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "637d01fcf2bad4907eedf90d9e6dc898986a8c92c0415d7f85c2e06619422d2a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "8ed483c6fb4909226c0e81b87fbe1219d1f60dfa89346751192d2e1246dbd775",
+          "seed": 19
+        }
+      ],
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "python": "3.12.16",
+      "repeats": 5,
+      "samples": 4,
+      "sampling": {
+        "T": 1.0,
+        "sample_count": 4,
+        "seed": 7,
+        "top_k": 0,
+        "top_p": 0.9,
+        "verbose": false
+      },
+      "schema_version": 1,
+      "scope": "Full CPU draw including path transfer/metadata; model load and one-time setup separately recorded.",
+      "seconds": [
+        0.8795960859999923,
+        0.912805692999882,
+        0.7952289289999044,
+        0.8113865400000577,
+        0.9553009710000424
+      ],
+      "source_dirty": false,
+      "source_revision": "7c735f650485ab24681ae95f0a71538f02ad3185",
+      "threads": 1,
+      "torch": "2.13.0+cu130",
+      "warmup": 1
+    },
+    "revised-ordinary-off": {
+      "benchmark_script_sha256": "68ddcf3a9173847c2c36b49ecbefc96d98189427bf27bd8cb35543dcc158c5ce",
+      "cache": "off",
+      "checkpoints": {
+        "model": {
+          "class": "Kronos",
+          "kind": "current_state_dict_sha256",
+          "sha256": "868182deba1abb899522a3ba70b1c6189e956179576fcf3823ec0cab90d1dee9"
+        },
+        "tokenizer": {
+          "class": "KronosTokenizer",
+          "kind": "current_state_dict_sha256",
+          "sha256": "8392342395cd4df7548fcd9d0ee425d845227c3b99276adb9f5ad9d0a657691a"
+        }
+      },
+      "context": 400,
+      "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "device": "cpu",
+      "dtype": "float32",
+      "horizon": 16,
+      "limitations": [
+        "Shared host; no CPU affinity or GPU measurement.",
+        "Synthetic history and real local checkpoint weights; no predictive-quality claim."
+      ],
+      "load_average_1min": 1.16943359375,
+      "max_context": 512,
+      "measured_paths": {
+        "raw_dtype": "float32",
+        "raw_paths_sha256": "de1f929b2b4621b51c2714d2dfc716f3925237a3e7f458fb5084c32ab5b3746c",
+        "raw_shape": [
+          1,
+          4,
+          16,
+          6
+        ],
+        "receipt_sha256": "e1fe52645d0a62af8a0221bf7e98811180568a5d5a4e7e735e7d76448bafb005"
+      },
+      "median_s": 15.755270879000136,
+      "mode": "ordinary",
+      "model_load_s": 0.4501064209998731,
+      "model_source_sha256": "68f7c3ae1e209dfa00b6b15935943e88e707348029065c64f4bbe33de38be789",
+      "one_time_setup_s": 0.0,
+      "parity": [
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "944333da7e93ec36c4198905b3a27822c7e3e8990d7adc07cd4600b651fa217a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "5d468e16aedf3a620dd104560a360b3489366ac3711f9e96244c85e66669dc37",
+          "seed": 7
+        },
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "6957f2b87bf837006ce6b8f9cff7d522b3749d3bb487299c9f485ab7636d9ff5",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "e07b87b259e2668fcce5f3e000cae7dad923fa2e9b5e8c66076fd4660682589c",
+          "seed": 19
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "38f376d32b6908dbe6e8a0bf767f880541747146c1f5962178a84bea289bab39",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "c26eb1dd02521e4849d49511f124172382ac8679d0019e888334cd0c29448445",
+          "seed": 7
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "adb37a5a0aef795875da3f316ee91a38324e0a0c3d4426d0ef028e060daa8ccd",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "088ec319a2114d5847c20e7a489a7599a4b9560908c10ae5e9f2b783f7779649",
+          "seed": 19
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "fced8c1e2e8918604b8ed0d2eceecdf96a7fb69120826a8abd2b802a23f739f9",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "e1981a8aa23f51a5693233c40e4ac518408455590d73baad521a15c3b11cb10c",
+          "seed": 7
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "637d01fcf2bad4907eedf90d9e6dc898986a8c92c0415d7f85c2e06619422d2a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "f762b921a2d25bb2cb21d7db7671b65c8920e1374a3482274f1bd985372a3520",
+          "seed": 19
+        }
+      ],
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "python": "3.12.16",
+      "repeats": 5,
+      "samples": 4,
+      "sampling": {
+        "T": 1.0,
+        "sample_count": 4,
+        "seed": 7,
+        "top_k": 0,
+        "top_p": 0.9,
+        "verbose": false
+      },
+      "schema_version": 1,
+      "scope": "Full CPU draw including path transfer/metadata; model load and one-time setup separately recorded.",
+      "seconds": [
+        15.755270879000136,
+        16.461104365999972,
+        15.233592999999928,
+        15.446719669999993,
+        16.15749626500019
+      ],
+      "source_dirty": false,
+      "source_revision": "0a5afd46c60c82811677f5c9f230bad7bca98478",
+      "threads": 1,
+      "torch": "2.13.0+cu130",
+      "warmup": 1
+    },
+    "revised-ordinary-on": {
+      "benchmark_script_sha256": "68ddcf3a9173847c2c36b49ecbefc96d98189427bf27bd8cb35543dcc158c5ce",
+      "cache": "on",
+      "checkpoints": {
+        "model": {
+          "class": "Kronos",
+          "kind": "current_state_dict_sha256",
+          "sha256": "868182deba1abb899522a3ba70b1c6189e956179576fcf3823ec0cab90d1dee9"
+        },
+        "tokenizer": {
+          "class": "KronosTokenizer",
+          "kind": "current_state_dict_sha256",
+          "sha256": "8392342395cd4df7548fcd9d0ee425d845227c3b99276adb9f5ad9d0a657691a"
+        }
+      },
+      "context": 400,
+      "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "device": "cpu",
+      "dtype": "float32",
+      "horizon": 16,
+      "limitations": [
+        "Shared host; no CPU affinity or GPU measurement.",
+        "Synthetic history and real local checkpoint weights; no predictive-quality claim."
+      ],
+      "load_average_1min": 1.107421875,
+      "max_context": 512,
+      "measured_paths": {
+        "raw_dtype": "float32",
+        "raw_paths_sha256": "de1f929b2b4621b51c2714d2dfc716f3925237a3e7f458fb5084c32ab5b3746c",
+        "raw_shape": [
+          1,
+          4,
+          16,
+          6
+        ],
+        "receipt_sha256": "2db85dd718c5cce720c6fa422f8c12ca3301d2e21d11f947563fa325dd7a8e83"
+      },
+      "median_s": 0.8493953859999692,
+      "mode": "ordinary",
+      "model_load_s": 0.9636611950002134,
+      "model_source_sha256": "68f7c3ae1e209dfa00b6b15935943e88e707348029065c64f4bbe33de38be789",
+      "one_time_setup_s": 0.0,
+      "parity": [
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "944333da7e93ec36c4198905b3a27822c7e3e8990d7adc07cd4600b651fa217a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "94e75d699bb87a52c8c423dc7c1c691847d4b35a6c76a43343021f581ac363d4",
+          "seed": 7
+        },
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "6957f2b87bf837006ce6b8f9cff7d522b3749d3bb487299c9f485ab7636d9ff5",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "1dc2ff6f916782847ff8be8d77ecbae0813d270269a476c69b6184109a8c5471",
+          "seed": 19
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "38f376d32b6908dbe6e8a0bf767f880541747146c1f5962178a84bea289bab39",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "3570af375a28fbd445335e1b6322c9baf20628f47a5546914904598366355ad1",
+          "seed": 7
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "adb37a5a0aef795875da3f316ee91a38324e0a0c3d4426d0ef028e060daa8ccd",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "9ae61a5b741b88b5264eb32b9a81cb002b667eba6d7a86fc538569c60b27b352",
+          "seed": 19
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "fced8c1e2e8918604b8ed0d2eceecdf96a7fb69120826a8abd2b802a23f739f9",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "556e364c3e659910212bb58a926691edac1c7e129382dc55b8832f1552138999",
+          "seed": 7
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "637d01fcf2bad4907eedf90d9e6dc898986a8c92c0415d7f85c2e06619422d2a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "8ed483c6fb4909226c0e81b87fbe1219d1f60dfa89346751192d2e1246dbd775",
+          "seed": 19
+        }
+      ],
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "python": "3.12.16",
+      "repeats": 5,
+      "samples": 4,
+      "sampling": {
+        "T": 1.0,
+        "sample_count": 4,
+        "seed": 7,
+        "top_k": 0,
+        "top_p": 0.9,
+        "verbose": false
+      },
+      "schema_version": 1,
+      "scope": "Full CPU draw including path transfer/metadata; model load and one-time setup separately recorded.",
+      "seconds": [
+        0.9617046890000438,
+        0.8493953859999692,
+        1.0313555860000179,
+        0.814404814999989,
+        0.7835035880000305
+      ],
+      "source_dirty": false,
+      "source_revision": "0a5afd46c60c82811677f5c9f230bad7bca98478",
+      "threads": 1,
+      "torch": "2.13.0+cu130",
+      "warmup": 1
+    },
+    "revised-prepared-off": {
+      "benchmark_script_sha256": "68ddcf3a9173847c2c36b49ecbefc96d98189427bf27bd8cb35543dcc158c5ce",
+      "cache": "off",
+      "checkpoints": {
+        "model": {
+          "class": "Kronos",
+          "kind": "current_state_dict_sha256",
+          "sha256": "868182deba1abb899522a3ba70b1c6189e956179576fcf3823ec0cab90d1dee9"
+        },
+        "tokenizer": {
+          "class": "KronosTokenizer",
+          "kind": "current_state_dict_sha256",
+          "sha256": "8392342395cd4df7548fcd9d0ee425d845227c3b99276adb9f5ad9d0a657691a"
+        }
+      },
+      "context": 400,
+      "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "device": "cpu",
+      "dtype": "float32",
+      "horizon": 16,
+      "limitations": [
+        "Shared host; no CPU affinity or GPU measurement.",
+        "Synthetic history and real local checkpoint weights; no predictive-quality claim."
+      ],
+      "load_average_1min": 1.03271484375,
+      "max_context": 512,
+      "measured_paths": {
+        "raw_dtype": "float32",
+        "raw_paths_sha256": "de1f929b2b4621b51c2714d2dfc716f3925237a3e7f458fb5084c32ab5b3746c",
+        "raw_shape": [
+          1,
+          4,
+          16,
+          6
+        ],
+        "receipt_sha256": "e1fe52645d0a62af8a0221bf7e98811180568a5d5a4e7e735e7d76448bafb005"
+      },
+      "median_s": 15.303339032999702,
+      "mode": "prepared",
+      "model_load_s": 0.3906655830001,
+      "model_source_sha256": "68f7c3ae1e209dfa00b6b15935943e88e707348029065c64f4bbe33de38be789",
+      "one_time_setup_s": 0.17891750300032072,
+      "parity": [
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "944333da7e93ec36c4198905b3a27822c7e3e8990d7adc07cd4600b651fa217a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "5d468e16aedf3a620dd104560a360b3489366ac3711f9e96244c85e66669dc37",
+          "seed": 7
+        },
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "6957f2b87bf837006ce6b8f9cff7d522b3749d3bb487299c9f485ab7636d9ff5",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "e07b87b259e2668fcce5f3e000cae7dad923fa2e9b5e8c66076fd4660682589c",
+          "seed": 19
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "38f376d32b6908dbe6e8a0bf767f880541747146c1f5962178a84bea289bab39",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "c26eb1dd02521e4849d49511f124172382ac8679d0019e888334cd0c29448445",
+          "seed": 7
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "adb37a5a0aef795875da3f316ee91a38324e0a0c3d4426d0ef028e060daa8ccd",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "088ec319a2114d5847c20e7a489a7599a4b9560908c10ae5e9f2b783f7779649",
+          "seed": 19
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "fced8c1e2e8918604b8ed0d2eceecdf96a7fb69120826a8abd2b802a23f739f9",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "e1981a8aa23f51a5693233c40e4ac518408455590d73baad521a15c3b11cb10c",
+          "seed": 7
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "637d01fcf2bad4907eedf90d9e6dc898986a8c92c0415d7f85c2e06619422d2a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "f762b921a2d25bb2cb21d7db7671b65c8920e1374a3482274f1bd985372a3520",
+          "seed": 19
+        }
+      ],
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "python": "3.12.16",
+      "repeats": 5,
+      "samples": 4,
+      "sampling": {
+        "T": 1.0,
+        "sample_count": 4,
+        "seed": 7,
+        "top_k": 0,
+        "top_p": 0.9,
+        "verbose": false
+      },
+      "schema_version": 1,
+      "scope": "Full CPU draw including path transfer/metadata; model load and one-time setup separately recorded.",
+      "seconds": [
+        15.148924075000195,
+        14.640656264999961,
+        15.303339032999702,
+        15.60273429999961,
+        15.678289187000246
+      ],
+      "source_dirty": false,
+      "source_revision": "0a5afd46c60c82811677f5c9f230bad7bca98478",
+      "threads": 1,
+      "torch": "2.13.0+cu130",
+      "warmup": 1
+    },
+    "revised-prepared-on": {
+      "benchmark_script_sha256": "68ddcf3a9173847c2c36b49ecbefc96d98189427bf27bd8cb35543dcc158c5ce",
+      "cache": "on",
+      "checkpoints": {
+        "model": {
+          "class": "Kronos",
+          "kind": "current_state_dict_sha256",
+          "sha256": "868182deba1abb899522a3ba70b1c6189e956179576fcf3823ec0cab90d1dee9"
+        },
+        "tokenizer": {
+          "class": "KronosTokenizer",
+          "kind": "current_state_dict_sha256",
+          "sha256": "8392342395cd4df7548fcd9d0ee425d845227c3b99276adb9f5ad9d0a657691a"
+        }
+      },
+      "context": 400,
+      "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "device": "cpu",
+      "dtype": "float32",
+      "horizon": 16,
+      "limitations": [
+        "Shared host; no CPU affinity or GPU measurement.",
+        "Synthetic history and real local checkpoint weights; no predictive-quality claim."
+      ],
+      "load_average_1min": 1.20703125,
+      "max_context": 512,
+      "measured_paths": {
+        "raw_dtype": "float32",
+        "raw_paths_sha256": "de1f929b2b4621b51c2714d2dfc716f3925237a3e7f458fb5084c32ab5b3746c",
+        "raw_shape": [
+          1,
+          4,
+          16,
+          6
+        ],
+        "receipt_sha256": "2db85dd718c5cce720c6fa422f8c12ca3301d2e21d11f947563fa325dd7a8e83"
+      },
+      "median_s": 0.5408935990001282,
+      "mode": "prepared",
+      "model_load_s": 0.39095011099993826,
+      "model_source_sha256": "68f7c3ae1e209dfa00b6b15935943e88e707348029065c64f4bbe33de38be789",
+      "one_time_setup_s": 0.459855110000035,
+      "parity": [
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "944333da7e93ec36c4198905b3a27822c7e3e8990d7adc07cd4600b651fa217a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "94e75d699bb87a52c8c423dc7c1c691847d4b35a6c76a43343021f581ac363d4",
+          "seed": 7
+        },
+        {
+          "context": 12,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "6957f2b87bf837006ce6b8f9cff7d522b3749d3bb487299c9f485ab7636d9ff5",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "1dc2ff6f916782847ff8be8d77ecbae0813d270269a476c69b6184109a8c5471",
+          "seed": 19
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "38f376d32b6908dbe6e8a0bf767f880541747146c1f5962178a84bea289bab39",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "3570af375a28fbd445335e1b6322c9baf20628f47a5546914904598366355ad1",
+          "seed": 7
+        },
+        {
+          "context": 510,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "adb37a5a0aef795875da3f316ee91a38324e0a0c3d4426d0ef028e060daa8ccd",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "9ae61a5b741b88b5264eb32b9a81cb002b667eba6d7a86fc538569c60b27b352",
+          "seed": 19
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "fced8c1e2e8918604b8ed0d2eceecdf96a7fb69120826a8abd2b802a23f739f9",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "556e364c3e659910212bb58a926691edac1c7e129382dc55b8832f1552138999",
+          "seed": 7
+        },
+        {
+          "context": 516,
+          "horizon": 4,
+          "raw_dtype": "float32",
+          "raw_paths_sha256": "637d01fcf2bad4907eedf90d9e6dc898986a8c92c0415d7f85c2e06619422d2a",
+          "raw_shape": [
+            1,
+            4,
+            4,
+            6
+          ],
+          "receipt_sha256": "8ed483c6fb4909226c0e81b87fbe1219d1f60dfa89346751192d2e1246dbd775",
+          "seed": 19
+        }
+      ],
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "python": "3.12.16",
+      "repeats": 5,
+      "samples": 4,
+      "sampling": {
+        "T": 1.0,
+        "sample_count": 4,
+        "seed": 7,
+        "top_k": 0,
+        "top_p": 0.9,
+        "verbose": false
+      },
+      "schema_version": 1,
+      "scope": "Full CPU draw including path transfer/metadata; model load and one-time setup separately recorded.",
+      "seconds": [
+        0.5603711910000584,
+        0.5721280510001634,
+        0.5337747429998672,
+        0.5099882439999419,
+        0.5408935990001282
+      ],
+      "source_dirty": false,
+      "source_revision": "0a5afd46c60c82811677f5c9f230bad7bca98478",
+      "threads": 1,
+      "torch": "2.13.0+cu130",
+      "warmup": 1
+    }
+  },
+  "schema_version": 1,
+  "source_identity_note": "The revised git revision is the local verification commit. Per-run model_source_sha256 and the prepared/script hashes identify tested code independently of publication commit IDs.",
+  "total_comparisons": 42,
+  "unique_workloads": 14
+}

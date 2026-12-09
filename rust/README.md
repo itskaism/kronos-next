@@ -63,11 +63,11 @@ kernel tool at an early stage.
 | Several series per request (`forecast_batch`, `predict_batch`) | One series with any number of paths. |
 | Timeframe-conditioned checkpoints (`timeframes` in `config.json`) | Supported through explicit `--timeframe` / `InferenceOptions`; numerical fixtures are synthetic, not evidence of forecast quality. |
 | `torch.multinomial` with a seeded torch generator | Replaced by an inverse-CDF draw fed by SplitMix64 uniforms. The same seed gives other paths than Python; the distribution is the same (see Parity). |
-| `ForecastResult`: quantiles, per-path statistics, checks, metadata and provenance hashes | Only raw paths, repaired paths, the mean over paths, the sampled token ids and the normalisation statistics. |
+| `ForecastResult`: quantiles, per-path statistics, checks, metadata and provenance hashes | Raw/repaired paths, mean and pointwise empirical quantiles are available; checks, full statistics and provenance are not ported. |
 | Chunked path generation (`kronos_ops/forecast_chunks.py`) | Not ported. |
 | ONNX backend | Not ported; this engine runs libtorch only. |
 | pandas inputs with timezones | The engine takes wall-clock seconds. The CLI accepts consistently naive or UTC whole-second timestamps; other offsets and mixed clocks are rejected. |
-| Python bindings | None yet. |
+| Python bindings | Explicit stdlib process client for offline batches; no in-process binding or transparent `KronosPredictor` replacement. |
 | Other checkpoints (Kronos-mini, Kronos-base) | Not tested. |
 | Fine-tuning | Out of scope: training stays in PyTorch. |
 

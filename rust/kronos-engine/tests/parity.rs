@@ -416,6 +416,49 @@ fn source(case: &Case) -> Box<dyn UniformSource> {
 }
 
 #[test]
+fn empirical_quantiles_match_numpy_goldens() {
+    let g = goldens();
+    for (device_name, _) in g.devices() {
+        for spec in g.meta["devices"][&device_name]["cases"].as_array().unwrap() {
+            let name = spec["name"].as_str().unwrap();
+            let t = g.tensors(&format!("{device_name}/forecast_{name}.safetensors"));
+            let levels = Vec::<f64>::try_from(&t["quantile_levels"]).unwrap();
+            let out = kronos_engine::ForecastOutput {
+                sample_count: t["raw"].size()[0] as usize,
+                pred_len: t["raw"].size()[1] as usize,
+                raw: Vec::<f32>::try_from(t["raw"].view([-1])).unwrap(),
+                repaired: Vec::<f32>::try_from(t["repaired"].view([-1])).unwrap(),
+                s1_tokens: vec![],
+                s2_tokens: vec![],
+                normalization: kronos_engine::Normalization {
+                    mean: [0.0; 6],
+                    std: [1.0; 6],
+                },
+            };
+            for (kind, repaired) in [("raw", false), ("repaired", true)] {
+                let values: Vec<f64> = out
+                    .quantiles(&levels, repaired)
+                    .unwrap()
+                    .into_iter()
+                    .flat_map(|q| q.values.into_iter().flatten())
+                    .collect();
+                assert_close(
+                    &format!("{device_name} {name} NumPy quantiles {kind}"),
+                    &Tensor::from_slice(&values).view([
+                        levels.len() as i64,
+                        out.pred_len as i64,
+                        6,
+                    ]),
+                    &t[&format!("quantiles_{kind}")],
+                    1e-10,
+                    1e-14,
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn forecasts_match_python() {
     let g = goldens();
     for (name, device) in g.devices() {

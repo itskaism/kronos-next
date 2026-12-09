@@ -9,6 +9,10 @@ on:
     paths:
       - "rust/**"
       - "model/**"
+      - "kronos_ops/rust_client.py"
+      - "tests/test_rust_process_client.py"
+      - "tests/conftest.py"
+      - "scripts/run_network_isolated.py"
       - "evidence/checkpoint-manifest.json"
       - "pyproject.toml"
       - "uv.lock"
@@ -17,6 +21,10 @@ on:
     paths:
       - "rust/**"
       - "model/**"
+      - "kronos_ops/rust_client.py"
+      - "tests/test_rust_process_client.py"
+      - "tests/conftest.py"
+      - "scripts/run_network_isolated.py"
       - "evidence/checkpoint-manifest.json"
       - "pyproject.toml"
       - "uv.lock"
@@ -163,7 +171,7 @@ jobs:
           cache-dependency-glob: uv.lock
           cache-suffix: rust-parity-3.12-${{ github.event_name }}
       - name: Recreate the locked environment
-        run: uv sync --python 3.12 --frozen
+        run: uv sync --python 3.12 --frozen --extra dev
       - name: Verify checkpoint and tokenizer evidence
         run: >-
           .venv/bin/python scripts/verify_checkpoint_manifest.py
@@ -183,3 +191,14 @@ jobs:
         env:
           KRONOS_GOLDEN_DIR: ${{ runner.temp }}/parity-goldens
         run: cargo test --release --locked --test parity -- --nocapture --test-threads=1
+      - name: Build the native JSON worker
+        working-directory: rust
+        run: cargo build --release --locked --bin kronos-rs
+      - name: Test real JSON process roundtrips with tiny checkpoints
+        env:
+          HF_HUB_OFFLINE: "1"
+          KRONOS_RUST_BIN: ${{ github.workspace }}/rust/target/release/kronos-rs
+        run: >-
+          .venv/bin/python scripts/run_network_isolated.py --
+          .venv/bin/python -m pytest tests/test_rust_process_client.py --disable-socket
+          --require-native-rust -vv

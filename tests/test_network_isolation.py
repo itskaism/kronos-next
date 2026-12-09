@@ -59,6 +59,18 @@ def test_namespace_command_refuses_missing_tools(monkeypatch) -> None:
         run_network_isolated._namespace_command(["python", "-V"])
 
 
+def test_namespace_preserves_native_worker_without_widening_environment(monkeypatch) -> None:
+    monkeypatch.setattr(run_network_isolated.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(run_network_isolated.sys, "platform", "linux")
+    monkeypatch.setenv("KRONOS_RUST_BIN", "/tmp/compiled native worker")
+    monkeypatch.setenv("LD_PRELOAD", "/tmp/unapproved.so")
+    monkeypatch.setenv("KRONOS_UNAPPROVED", "unapproved")
+    command = run_network_isolated._namespace_command(["python", "-V"])
+    assert "-i" in command
+    assert "KRONOS_RUST_BIN=/tmp/compiled native worker" in command
+    assert not any(arg.startswith(("LD_PRELOAD=", "KRONOS_UNAPPROVED=")) for arg in command)
+
+
 @pytest.mark.skipif(
     os.environ.get("KRONOS_NETWORK_NAMESPACE") != "1",
     reason="integration assertion runs only inside the CI network namespace",
