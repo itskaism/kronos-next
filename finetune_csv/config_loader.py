@@ -157,6 +157,11 @@ class CustomFinetuneConfig:
         data_config = self.loader.get_data_config()
         self.data_path = data_config.get('data_path')
         self.data_contract = data_config.get('contract')
+        if 'sources' in data_config:
+            from finetune_csv.pooled_dataset import validate_sources
+            if self.data_path is not None or self.data_contract is not None:
+                raise ValueError("Use data.sources or data_path/contract, not both")
+            self.data_sources = validate_sources(data_config['sources'])
         self.lookback_window = data_config.get('lookback_window', 463)
         self.predict_window = data_config.get('predict_window', 48)
         self.max_context = data_config.get('max_context', 512)
@@ -240,15 +245,18 @@ class CustomFinetuneConfig:
         self.ddp_backend = distributed_config.get('backend', 'nccl')
         
         self._compute_full_paths()
-        if self.data_contract is not None:
+        if self.data_contract is not None or hasattr(self, 'data_sources'):
             self._validate_contract_inputs()
 
     def _validate_contract_inputs(self):
-        instrument = self.data_contract.get("instrument", "declared instrument") if isinstance(self.data_contract, dict) else "declared instrument"
-        if not self.data_path or not os.path.isfile(self.data_path):
-            hint = " (KRONOS_XAUUSD_CSV)" if instrument == "XAUUSD" else ""
-            raise FileNotFoundError(f"Set data.data_path{hint} to an existing user-owned {instrument} CSV; no bundled market data is supplied")
-        validate_data_contract(self.data_contract)
+        sources = getattr(self, 'data_sources', [{'data_path': self.data_path, 'contract': self.data_contract}])
+        for source in sources:
+            contract, path = source['contract'], source['data_path']
+            instrument = contract.get("instrument", "declared instrument") if isinstance(contract, dict) else "declared instrument"
+            if not path or not os.path.isfile(path):
+                hint = " (KRONOS_XAUUSD_CSV)" if instrument == "XAUUSD" else ""
+                raise FileNotFoundError(f"Set data.data_path{hint} to an existing user-owned {instrument} CSV; no bundled market data is supplied")
+            validate_data_contract(contract)
         if self.split_mode != 'time' or self.train_end_time is None or self.val_end_time is None:
             raise ValueError(f"{instrument} training requires split_mode: time and explicit train_end_time/val_end_time from the available data")
         for key, path in (("pretrained_tokenizer", self.pretrained_tokenizer_path),
@@ -268,6 +276,7 @@ class CustomFinetuneConfig:
 
         return {
             'data_path': self.data_path,
+            **({'data_sources': self.data_sources} if hasattr(self, 'data_sources') else {}),
             'data_contract': self.data_contract,
             'lookback_window': self.lookback_window,
             'predict_window': self.predict_window,
@@ -303,6 +312,7 @@ class CustomFinetuneConfig:
 
         return {
             'data_path': self.data_path,
+            **({'data_sources': self.data_sources} if hasattr(self, 'data_sources') else {}),
             'data_contract': self.data_contract,
             'lookback_window': self.lookback_window,
             'predict_window': self.predict_window,

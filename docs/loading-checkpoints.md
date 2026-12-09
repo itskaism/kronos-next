@@ -240,3 +240,64 @@ tokenizer that were not released together. Use a pair from the
 These loading failures are the largest group of upstream reports
 (shiyu-coder/Kronos issues 11, 17, 47, 62, 103, 113, 122, 123, 146, 164,
 165, 180, 195 and 240).
+
+## Exported model/tokenizer pairing
+
+Predictor training writes a `checkpoint_pairing` declaration into the existing
+`training_options.json`. It binds the **exported** model (including merged LoRA
+weights) to the frozen tokenizer's named tensors and explicit constructor settings.
+Keep that sidecar with `config.json` and `model.safetensors`.
+
+Local `from_pretrained(..., strict=True)` and `load_local_checkpoint` verify the
+loaded model state/config against the declaration. `KronosPredictor` construction
+then checks the supplied tokenizer, including same-width tokenizers with different
+weights or settings. ONNX export checks the pair before writing a bundle. These
+checks happen at loading/construction; callers must construct a new predictor if
+they replace or mutate its tokenizer. They do not add per-forecast hashes or
+change forecast metadata, validation policy, or exact-resume identities.
+
+Legacy checkpoints without a declaration remain supported. Schema 1 declarations
+bind state only; schema 2 also binds constructor config. A sidecar is an integrity
+check against the stated pair, not authentication of the publisher or a forecast
+quality claim. Loading by Hub ID does not automatically fetch this optional
+sidecar: use a local export or snapshot containing it when pairing is required.
+
+## Optional ModelScope downloads
+
+Install the optional provider with `pip install 'kronos-next[modelscope]'`, then:
+
+```python
+from kronos_ops.modelscope_loader import load_modelscope_pair
+from kronos_next import KronosPredictor
+
+model, tokenizer = load_modelscope_pair("Kronos-small", cache_dir="./modelscope-cache")
+predictor = KronosPredictor(model, tokenizer, device="cpu", max_context=512)
+```
+
+The loader also accepts `Kronos-mini` and `Kronos-base` and selects their released
+tokenizer automatically. It downloads only `config.json` and `model.safetensors`
+from `AI-ModelScope`, then checks every byte against the pinned Hugging Face
+manifest's sizes and SHA-256 hashes. A mirror mismatch is refused before loading.
+The optional ModelScope Hub SDK is imported only in a download worker when this
+function is called; ordinary installs do not need it. The worker uses the public
+`https://modelscope.cn` endpoint anonymously, without stored login credentials.
+Cloud metadata and peer-region acceleration probes are disabled in the worker's
+environment, without changing the caller's environment. No model-card code or
+pickle checkpoint is executed.
+
+`model_revision` and `tokenizer_revision` default to ModelScope's `master`; these
+are download selectors, while the expected content hashes remain fixed. An
+updated mirror may therefore be rejected until it provides the pinned bytes.
+The function uses private temporary copies for loading and requires temporary
+disk space for the pair. It returns CPU eval-mode models; select the inference
+device through `KronosPredictor`. Mirror reachability is network-dependent; the
+hash checks do not certify the mirror publisher or forecast quality.
+
+On 2026-12-07 the Small/base-tokenizer pair was downloaded through ModelScope Hub
+SDK 0.7.3 and loaded strictly on CPU. All four config/weight files matched the
+pinned sizes and SHA-256 values. See
+[`evidence/modelscope-small-verification.json`](../evidence/modelscope-small-verification.json)
+for the source hashes, versions and command. Mini/base hash tables are checked
+against their committed manifests offline; those two pairs were not fetched in
+this live check. The SDK still follows ordinary provider/CDN redirects; disabling
+its cloud-region probes is not a guarantee about every possible redirect target.

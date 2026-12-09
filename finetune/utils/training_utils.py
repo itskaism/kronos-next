@@ -7,6 +7,7 @@ import numpy as np
 import torch
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel
+from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler
 
 DDP_TIMEOUT_ENV = "KRONOS_DDP_TIMEOUT_MINUTES"
@@ -41,6 +42,28 @@ class ValidationSampler(DistributedSampler):
         size = len(self.dataset)
         for position in range(self.rank, self.total_size, self.num_replicas):
             yield position % size, position >= size
+
+
+def training_data_loaders(train_dataset, val_dataset, *, batch_size, seed, num_workers,
+                          persistent_workers=False, world_size=1, rank=0,
+                          distributed_validation=True):
+    """Shared sampler/loader policy for the CSV and Qlib training pipelines.
+
+    Training drops incomplete rank and batch tails, with a private seeded loader
+    generator. Validation keeps every owned target and masks DDP padding through
+    ``ValidationSampler``. The caller chooses whether validation is distributed;
+    single-process CSV validation historically uses no sampler.
+    """
+    train_sampler = DistributedSampler(train_dataset, num_replicas=world_size, rank=rank,
+                                       shuffle=True, seed=seed, drop_last=True)
+    val_sampler = ValidationSampler(val_dataset, num_replicas=world_size, rank=rank) if distributed_validation else None
+    common = dict(batch_size=batch_size, num_workers=num_workers, pin_memory=True,
+                  persistent_workers=persistent_workers and num_workers > 0)
+    train_loader = DataLoader(train_dataset, sampler=train_sampler, shuffle=False, drop_last=True,
+                              generator=torch.Generator().manual_seed(seed), **common)
+    val_loader = DataLoader(val_dataset, sampler=val_sampler, shuffle=False, drop_last=False,
+                            generator=torch.Generator().manual_seed(seed + 1), **common)
+    return train_loader, val_loader, train_sampler, val_sampler
 
 
 def masked_reconstruction_loss(prediction, target, loss_exclude):
@@ -124,12 +147,16 @@ def set_seed(seed: int, rank: int = 0):
         rank (int): The process rank, used to ensure different processes have
                     different seeds, which can be important for data loading.
     """
-    actual_seed = seed + rank
-    random.seed(actual_seed)
-    np.random.seed(actual_seed)
-    torch.manual_seed(actual_seed)
+    seed_libraries(seed + rank)
+
+
+def seed_libraries(seed: int):
+    """Seed Python, NumPy and PyTorch, retaining the trainers' CUDA determinism policy."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
     if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(actual_seed)
+        torch.cuda.manual_seed_all(seed)
         # The two lines below can impact performance, so they are often
         # reserved for final experiments where reproducibility is critical.
         torch.backends.cudnn.deterministic = True

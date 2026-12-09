@@ -321,3 +321,68 @@ no optimizer execution in pretrained mode from measured CUDA work.
 
 No authorized real XAUUSD corpus is bundled. Complete metadata, data rights,
 and actual feed/cost evidence are still prerequisites for market research.
+
+## Pool several instruments in one run
+
+Use `data.sources` instead of `data.data_path` and `data.contract` to train either
+stage on several instruments. Each entry supplies one existing file and its full
+feed contract. Version-2 instrument contracts are described above; YAML anchors
+can share feed details when they actually match:
+
+```yaml
+data:
+  lookback_window: 463
+  predict_window: 48
+  max_context: 512
+  split_mode: time
+  train_end_time: "2025-12-31T23:55:00Z"
+  val_end_time: "2026-03-31T23:55:00Z"
+  sources:
+    - data_path: /data/EURUSD.csv
+      contract: &eur_contract
+        schema_version: 2
+        instrument: EURUSD
+        market_type: otc_spot
+        feed: your-provider-and-feed
+        quote_convention: mid
+        price_unit: USD per EUR
+        price_domain: strictly_positive
+        timezone: UTC
+        bar_timestamp: close
+        bar_interval: 5min
+        volume: absent
+        amount: absent
+        missing_feature_encoding: zero_sentinel
+        instrument_spec:
+          instrument_id: EURUSD
+          asset_class: forex
+          calendar_id: your-provider-calendar
+          metadata: {base_currency: EUR, quote_currency: USD, pair: EURUSD}
+    - data_path: /data/GBPUSD.csv
+      contract:
+        <<: *eur_contract
+        instrument: GBPUSD
+        price_unit: USD per GBP
+        instrument_spec:
+          instrument_id: GBPUSD
+          asset_class: forex
+          calendar_id: your-provider-calendar
+          metadata: {base_currency: GBP, quote_currency: USD, pair: GBPUSD}
+```
+
+Keep the usual local checkpoint, training and device sections. Supply actual feed
+semantics rather than copying example declarations without checking them. Files
+must represent distinct instruments with the same bar interval, timezone and
+absent-channel pattern. Managed multi-timeframe training is a separate mode.
+Every instrument uses the common chronological split boundaries independently;
+each must have enough rows for complete train and validation windows.
+
+The pool combines window indexes, never rows. No window crosses a file or symbol
+boundary. Each window uses only its own historical lookback for normalization;
+validation can borrow preceding context from the same instrument and excludes
+those context rows from loss. The `lookback_window + predict_window + 1 <=
+max_context` guard still applies. Larger files contribute more complete windows;
+this mode does not implicitly equal-weight instruments. Exact resume binds every
+source file's bytes, the declared order and each instrument's window cohort.
+Changing the universe or source contents requires a new run. Single-file configs
+and their resume identities retain their existing behavior.

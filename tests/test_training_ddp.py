@@ -67,6 +67,11 @@ class FixtureHead:
 
 
 class FixturePredictor(nn.Module):
+    s1_bits = s2_bits = 3
+
+    def checkpoint_config(self):
+        return {"s1_bits": self.s1_bits, "s2_bits": self.s2_bits}
+
     def __init__(self):
         super().__init__()
         self.embedding = nn.Embedding(8, 4)
@@ -83,6 +88,11 @@ class FixturePredictor(nn.Module):
 
 
 class FixtureEncoder(nn.Module):
+    s1_bits = s2_bits = 3
+
+    def checkpoint_config(self):
+        return {"s1_bits": self.s1_bits, "s2_bits": self.s2_bits}
+
     def encode(self, x, half):
         return x[:, :, 0].long() % 8, x[:, :, 1].long() % 8
 

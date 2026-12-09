@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/itskaism/kronos-next/actions/workflows/tests.yml"><img alt="tests" src="https://github.com/itskaism/kronos-next/actions/workflows/tests.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-blue"></a>
-  <img alt="Python 3.11 and 3.12" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-blue">
+  <img alt="Python 3.11, 3.12 and 3.13" src="https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue">
 </p>
 
 <p align="center">
@@ -51,7 +51,7 @@ repository has not trained a new foundation model.
 
 ## Install
 
-Python 3.11 or 3.12. The package is not on PyPI; install it from source with
+Python 3.11, 3.12 or 3.13. The package is not on PyPI; install it from source with
 [uv](https://docs.astral.sh/uv/):
 
 ```bash
