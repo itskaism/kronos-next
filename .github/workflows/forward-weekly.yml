@@ -1,0 +1,40 @@
+name: Frozen weekly forecast (F1)
+on:
+  schedule:
+    - cron: '17 12 30 12 *'
+permissions:
+  contents: read
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check registered collection date and first attempt
+        id: gate
+        run: |
+          if [[ $(date -u +%F) == 2026-12-30 && $GITHUB_RUN_ATTEMPT == 1 ]]; then
+            echo 'due=true' >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.gate.outputs.due == 'true'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Archive target week and score frozen paths
+        if: steps.gate.outputs.due == 'true'
+        run: |
+          mkdir snapshot
+          date -u +%FT%TZ > snapshot/retrieval-started-utc.txt
+          for symbol in DEXUSEU DCOILBRENTEU; do
+            url="https://fred.stlouisfed.org/graph/fredgraph.csv?id=$symbol&cosd=2026-12-12&coed=2026-12-18"
+            curl --fail --silent --show-error --location --max-time 30 "$url" --output "snapshot/$symbol.csv"
+          done
+          python3 -m examples.forward_weekly_score snapshot > snapshot/results.json
+          cat snapshot/results.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve first archive even if the scorer rejects it
+        if: always() && steps.gate.outputs.due == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: weekly-f1-${{ github.run_id }}
+          path: snapshot/
+          if-no-files-found: error
+          retention-days: 90
