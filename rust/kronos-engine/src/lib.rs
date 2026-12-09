@@ -8,6 +8,7 @@
 
 pub mod calendar;
 pub mod checkpoint;
+pub mod chunks;
 pub mod distribution;
 pub mod error;
 pub mod forecast;

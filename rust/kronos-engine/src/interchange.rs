@@ -38,6 +38,8 @@ pub struct SeriesInput {
     pub future_timestamps: Vec<String>,
     pub sample_count: usize,
     pub seed: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk_size: Option<i64>,
     #[serde(default)]
     pub sampling: SamplingInput,
 }
@@ -59,6 +61,8 @@ pub struct SeriesResponse {
     pub mean: Vec<[f32; 6]>,
     pub raw_paths: Vec<Vec<[f32; 6]>>,
     pub repaired_paths: Vec<Vec<[f32; 6]>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chunks: Option<Vec<crate::chunks::ChunkInfo>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -149,15 +153,12 @@ pub fn parse_request(bytes: &[u8]) -> Result<BatchRequest> {
     serde_json::from_slice(bytes).map_err(|error| Error::Request(error.to_string()))
 }
 
-fn paths(values: &[f32], horizon: usize) -> Vec<Vec<[f32; 6]>> {
-    values
-        .chunks_exact(horizon * 6)
-        .map(|path| {
-            path.chunks_exact(6)
-                .map(|row| row.try_into().unwrap())
-                .collect()
-        })
-        .collect()
+fn paths(values: &[f32], horizon: usize) -> impl Iterator<Item = Vec<[f32; 6]>> + '_ {
+    values.chunks_exact(horizon * 6).map(|path| {
+        path.chunks_exact(6)
+            .map(|row| row.try_into().unwrap())
+            .collect()
+    })
 }
 
 /// Load the engine once, then execute each independent series with its own seed.
@@ -191,27 +192,60 @@ pub fn forecast_batch(engine: &Engine, batch: &BatchRequest) -> Result<BatchResp
     let mut results = Vec::with_capacity(batch.series.len());
     for item in &batch.series {
         let (series, req) = item.engine_input(batch.use_cache)?;
-        let out = engine.forecast(&series, &req, &mut SplitMix64::new(item.seed))?;
-        let mean = out.mean();
-        if out
-            .raw
-            .iter()
-            .chain(&out.repaired)
-            .chain(&mean)
-            .any(|value| !value.is_finite())
-        {
-            return request("forecast contains a nonfinite value");
-        }
-        results.push(SeriesResponse {
+        let mut response = SeriesResponse {
             id: item.id.clone(),
             timestamps: item.future_timestamps.clone(),
-            mean: mean
-                .chunks_exact(6)
-                .map(|row| row.try_into().unwrap())
-                .collect(),
-            raw_paths: paths(&out.raw, out.pred_len),
-            repaired_paths: paths(&out.repaired, out.pred_len),
-        });
+            mean: Vec::new(),
+            raw_paths: Vec::new(),
+            repaired_paths: Vec::new(),
+            chunks: item.chunk_size.map(|_| Vec::new()),
+        };
+        let mut append = |info: crate::chunks::ChunkInfo, out: crate::ForecastOutput| {
+            out.validate_paths()?;
+            response.mean.resize(out.pred_len, [0.0; 6]);
+            for path in out.repaired.chunks_exact(out.pred_len * 6) {
+                for (acc, row) in response.mean.iter_mut().zip(path.chunks_exact(6)) {
+                    for (a, v) in acc.iter_mut().zip(row) {
+                        *a += v;
+                    }
+                }
+            }
+            response.raw_paths.extend(paths(&out.raw, out.pred_len));
+            response
+                .repaired_paths
+                .extend(paths(&out.repaired, out.pred_len));
+            if let Some(chunks) = &mut response.chunks {
+                chunks.push(info);
+            }
+            Ok(())
+        };
+        if let Some(size) = item.chunk_size {
+            engine.visit_chunks(
+                &series,
+                &req,
+                Default::default(),
+                item.seed,
+                size,
+                &mut append,
+            )?;
+        } else {
+            let out = engine.forecast(&series, &req, &mut SplitMix64::new(item.seed))?;
+            append(
+                crate::chunks::ChunkInfo {
+                    offset: 0,
+                    count: req.sample_count,
+                    seed: item.seed,
+                },
+                out,
+            )?;
+        }
+        for value in response.mean.iter_mut().flatten() {
+            *value /= item.sample_count as f32;
+            if !value.is_finite() {
+                return request("forecast mean contains a nonfinite value");
+            }
+        }
+        results.push(response);
     }
     Ok(BatchResponse {
         schema_version: 1,
@@ -265,11 +299,9 @@ mod tests {
                 let single = engine
                     .forecast(&series, &req, &mut SplitMix64::new(item.seed))
                     .unwrap();
-                assert_eq!(result.raw_paths, paths(&single.raw, single.pred_len));
-                assert_eq!(
-                    result.repaired_paths,
-                    paths(&single.repaired, single.pred_len)
-                );
+                assert!(paths(&single.raw, single.pred_len).eq(result.raw_paths.iter().cloned()));
+                assert!(paths(&single.repaired, single.pred_len)
+                    .eq(result.repaired_paths.iter().cloned()));
                 assert_eq!(
                     result.mean.iter().flatten().copied().collect::<Vec<_>>(),
                     single.mean()

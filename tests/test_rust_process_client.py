@@ -96,6 +96,33 @@ def native_checkpoints(tmp_path_factory):
 
 
 @pytest.mark.skipif(not os.environ.get('KRONOS_RUST_BIN'), reason='Requires a compiled native worker')
+@pytest.mark.parametrize('limit', [2, 5])
+def test_native_chunks_replay_the_python_seed_schedule(native_checkpoints, limit):
+    from kronos_ops.forecast_chunks import chunk_seed
+    import numpy as np
+    model, tokenizer = native_checkpoints
+    opts = dict(executable=os.environ['KRONOS_RUST_BIN'], model_dir=model, tokenizer_dir=tokenizer,
+                max_context=32, device=os.environ.get('KRONOS_CHUNK_TEST_DEVICE', 'cpu'))
+    data = request()
+    spec = data['series'][0]
+    spec.update(sample_count=5, chunk_size=limit, seed=2**32 + 3)
+    actual = forecast_rust(data, **opts)['series'][0]
+    del spec['chunk_size']
+    paths = {'raw_paths': [], 'repaired_paths': []}
+    for i, offset in enumerate(range(0, 5, limit)):
+        size = min(limit, 5 - offset)
+        seed = 2**32 + 3 if limit == 5 else chunk_seed(2**32 + 3, i)
+        assert actual['chunks'][i] == dict(offset=offset, count=size, seed=seed)
+        spec.update(sample_count=size, seed=seed)
+        standalone = forecast_rust(data, **opts)['series'][0]
+        for name in paths:
+            paths[name].extend(standalone[name])
+    for name in paths:
+        assert actual[name] == paths[name]
+    np.testing.assert_allclose(actual['mean'], np.mean(paths['repaired_paths'], axis=0), rtol=2e-6, atol=1e-5)
+
+
+@pytest.mark.skipif(not os.environ.get('KRONOS_RUST_BIN'), reason='Requires a compiled native worker')
 @pytest.mark.parametrize('use_cache', [False, True])
 def test_actual_native_worker_roundtrip(native_checkpoints, use_cache):
     model, tokenizer = native_checkpoints
