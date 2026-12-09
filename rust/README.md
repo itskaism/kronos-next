@@ -78,7 +78,7 @@ statistics. These methods do not average paths or change CLI/JSON output.
 | ONNX backend | Not ported; this engine runs libtorch only. |
 | pandas inputs with timezones | The engine takes wall-clock seconds. The CLI accepts consistently naive or UTC whole-second timestamps; other offsets and mixed clocks are rejected. |
 | Python bindings | Explicit stdlib process client for offline batches; no in-process binding or transparent `KronosPredictor` replacement. |
-| Other checkpoints (Kronos-mini, Kronos-base) | Not tested. |
+| Released checkpoint pairs (Kronos-mini, small and base) | The native CLI matched Python on 24/24 greedy runs: all three pinned pairs, CPU/CUDA, cache off/on and history length 24/32 with a 32-bar window. All four timestamps, six raw channels and repaired means matched (max absolute difference after float32 CSV round-trip: 0). This does not establish stochastic equivalence or parity at other shapes. |
 | Fine-tuning | Out of scope: training stays in PyTorch. |
 
 The GPU loop is limited by per-operation launch overhead rather than arithmetic: one path takes
