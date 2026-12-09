@@ -12,6 +12,7 @@ repository.
 
 ### Added
 
+- `scripts/gpu_preflight.py` checks the requested GPU count and verifies a CUDA matrix multiplication on every visible device. The accompanying Vast.ai rental guide has not been tested on a rented host ([#66](https://github.com/itskaism/kronos-next/issues/66)).
 - A predictor-based tokenizer audit reports per-channel reconstruction, clipping, repair rates and code usage using the same normalization as forecasting, with explicit data provenance and missing-channel declarations.
 - Opt-in per-layer hidden states from native `decode_s1(..., output_hidden_states=True)` for feature extraction; the default returns the same pair of tensors and ONNX explicitly refuses the option (issue #2; reference: josephway/Kronos).
 - Ordinary forecasts can stream checked path chunks and population moments without retaining previous chunks. Collection preallocates its final arrays; the output cap is opt-in and remains unbounded by default.

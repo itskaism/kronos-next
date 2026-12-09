@@ -24,6 +24,8 @@ forecast.
   resume and predictor LoRA.
 - [Fine-tuning with Qlib](finetune-qlib.md): the upstream Chinese A-share
   demonstration with a top-K backtest.
+- [CUDA preflight and Vast.ai rentals](cloud-gpu-vast.md): check each visible
+  GPU. The rental and cleanup steps still need a live Vast run.
 
 ## Data
 
