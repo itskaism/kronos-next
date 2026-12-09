@@ -13,6 +13,9 @@ repository.
 ### Added
 
 - Experimental continuous patch encoder and direct bounded variance residual head for research-only QLIKE experiments; existing checkpoint and inference paths are unchanged.
+- Experimental observed-only news version and feature-availability join, including delayed extraction, corrections and retractions.
+- Experimental common-origin realized-variance cohort with delivery-aware training boundaries and direct Log-HAR baselines.
+- Experimental as-of multi-resolution context assembly with explicit delayed and missing feature masks.
 
 - `scripts/gpu_preflight.py` checks the requested GPU count and verifies a CUDA matrix multiplication on every visible device. The accompanying Vast.ai rental guide has not been tested on a rented host ([#66](https://github.com/itskaism/kronos-next/issues/66)).
 - `kronos-forecast` runs a real forecast on an existing NVIDIA GPU with no provider setup. Start with synthetic bars or supply your own CSV and forecast schedule.

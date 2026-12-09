@@ -44,7 +44,11 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
-- [Experimental direct variance residual head](research/v2-residual-pilot.md): continuous patches, missingness and a baseline-initialized multi-horizon head. No market-skill claim.
+- [Experimental V2 research sequence](research/v2-sequence.md): staged implementation, evidence gates and a proposed real-data protocol.
+- [Experimental direct variance residual head](research/v2-residual-pilot.md): continuous patches, missingness and a baseline-initialized multi-horizon head.
+- [Observed news versions](research/observed-news.md): publication, delivery and feature clocks.
+- [Shared realized-variance cohorts](research/variance-cohorts.md): delivery-aware windows and Log-HAR baselines.
+- [As-of multi-resolution context](research/asof-context.md): completed-bar history alignment and observed masks.
 
 Dated measurements by the maintainers. The evidence files they cite are local
 and not distributed.
