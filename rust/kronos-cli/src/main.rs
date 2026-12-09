@@ -8,7 +8,9 @@ use std::time::Instant;
 
 use kronos_engine::calendar::{civil_from_days, parse_timestamp, ClockKind};
 use kronos_engine::forecast::COLUMNS;
-use kronos_engine::{Engine, ForecastOutput, ForecastRequest, SamplingParams, Series, SplitMix64};
+use kronos_engine::{
+    Engine, ForecastOutput, ForecastRequest, InferenceOptions, SamplingParams, Series, SplitMix64,
+};
 use tch::Device;
 
 const USAGE: &str = "\
@@ -31,6 +33,7 @@ options:
   --top-p P          1.0 disables (default 0.9)
   --seed S           seed of the SplitMix64 uniform stream (default: random)
   --max-context N    (default 512)
+  --timeframe NAME   exact supported name, required only by a conditioned checkpoint
   --step-seconds S   spacing of forecast timestamps beyond the file (default: last spacing)
   --device D         auto, cpu or cuda (default auto)
   --use-cache        append-only KV cache until the window slides (default off, as in Python)
@@ -213,6 +216,7 @@ struct Setup {
     request: ForecastRequest,
     seed: u64,
     clock_kind: ClockKind,
+    timeframe: Option<String>,
 }
 
 fn device(o: &Options) -> Result<Device, String> {
@@ -234,6 +238,11 @@ fn setup(o: &Options) -> Result<Setup, String> {
     )
     .map_err(|e| e.to_string())?;
     engine.max_context = o.get("max-context", 512)?;
+    let timeframe = o.values.get("timeframe").cloned();
+    engine
+        .model
+        .timeframe_id(timeframe.as_deref())
+        .map_err(|e| e.to_string())?;
 
     let table = read_csv(o.text("data")?)?;
     let rows = table.wall_seconds.len();
@@ -290,6 +299,7 @@ fn setup(o: &Options) -> Result<Setup, String> {
         request,
         seed,
         clock_kind: table.clock_kind,
+        timeframe,
     })
 }
 
@@ -364,7 +374,14 @@ fn forecast(o: &Options) -> Result<(), String> {
     let s = setup(o)?;
     let output = s
         .engine
-        .forecast(&s.series, &s.request, &mut SplitMix64::new(s.seed))
+        .forecast_with_options(
+            &s.series,
+            &s.request,
+            &mut SplitMix64::new(s.seed),
+            InferenceOptions {
+                timeframe: s.timeframe.as_deref(),
+            },
+        )
         .map_err(|e| e.to_string())?;
     let csv = forecast_csv(
         &output,
@@ -409,7 +426,14 @@ fn bench(o: &Options) -> Result<(), String> {
         synchronize(device);
         let started = Instant::now();
         s.engine
-            .forecast(&s.series, &s.request, &mut SplitMix64::new(s.seed))
+            .forecast_with_options(
+                &s.series,
+                &s.request,
+                &mut SplitMix64::new(s.seed),
+                InferenceOptions {
+                    timeframe: s.timeframe.as_deref(),
+                },
+            )
             .map_err(|e| e.to_string())?;
         synchronize(device);
         if i >= warmup {
@@ -427,10 +451,15 @@ fn bench(o: &Options) -> Result<(), String> {
         (sorted[sorted.len() / 2 - 1] + sorted[sorted.len() / 2]) / 2.0
     };
     let r = &s.request;
+    // setup checked this name against the fixed canonical registry, so it needs no JSON escaping.
+    let timeframe = s
+        .timeframe
+        .as_ref()
+        .map_or_else(|| "null".to_owned(), |name| format!("\"{name}\""));
     println!(
         "{{\"engine\":\"kronos-engine (Rust, tch)\",\"device\":\"{device:?}\",\"torch_threads\":{},\
          \"history\":{},\"pred_len\":{},\"samples\":{},\"T\":{},\"top_k\":{},\"top_p\":{},\
-         \"max_context\":{},\"use_cache\":{},\"warmup\":{warmup},\"reps\":{reps},\"times_s\":{:?},\"median_s\":{median:.4},\
+         \"max_context\":{},\"use_cache\":{},\"timeframe\":{timeframe},\"warmup\":{warmup},\"reps\":{reps},\"times_s\":{:?},\"median_s\":{median:.4},\
          \"min_s\":{:.4},\"max_s\":{:.4},\"loadavg_before\":\"{load_before}\",\"loadavg_after\":\"{load_after}\"}}",
         tch::get_num_threads(),
         s.series.values.len(),
@@ -452,6 +481,13 @@ fn forecast_json(o: &Options) -> Result<(), String> {
     use kronos_engine::interchange::{
         forecast_batch, parse_request, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
     };
+    if o.values.contains_key("timeframe") {
+        return Err(
+            "forecast-json does not support --timeframe; use forecast or bench for a \
+             timeframe-conditioned checkpoint"
+                .into(),
+        );
+    }
     let input: Box<dyn Read> = match o.text("request")? {
         "-" => Box::new(std::io::stdin()),
         path => Box::new(std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?),
@@ -516,6 +552,18 @@ mod tests {
         }
         let o = Options::parse(&["--quantiles-repaired".into()]).unwrap();
         assert!(quantile_levels(&o).is_err());
+    }
+
+    #[test]
+    fn forecast_json_refuses_timeframe_before_reading_the_request() {
+        let o = Options::parse(&[
+            "--timeframe".into(),
+            "H1".into(),
+            "--request".into(),
+            "/nonexistent/request.json".into(),
+        ])
+        .unwrap();
+        assert!(forecast_json(&o).unwrap_err().contains("--timeframe"));
     }
 
     #[test]
