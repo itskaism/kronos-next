@@ -74,6 +74,7 @@ statistics. These methods do not average paths or change CLI/JSON output.
 | Timeframe-conditioned checkpoints (`timeframes` in `config.json`) | Supported through explicit `--timeframe` (`forecast`, `bench`) / `InferenceOptions`; `forecast-json` refuses them. Numerical fixtures are synthetic, not evidence of forecast quality. |
 | `torch.multinomial` with a seeded torch generator | Replaced by an inverse-CDF draw fed by SplitMix64 uniforms. The same seed gives other paths than Python; the distribution is the same (see Parity). |
 | `ForecastResult` | Paths, mean, empirical quantiles and the three per-path risk summaries are available. Python metadata, provenance hashes and the full result interchange format are not ported. |
+| Distribution evaluation | `ForecastOutput::score_channel` takes already aligned observations and returns per-step finite-ensemble CRPS, central interval score, inclusion and width. Callers must check timestamp identities; the method does not issue a pairing receipt. |
 | Chunked path generation (`kronos_ops/forecast_chunks.py`) | Not ported. |
 | ONNX backend | Not ported; this engine runs libtorch only. |
 | pandas inputs with timezones | The engine takes wall-clock seconds. The CLI accepts consistently naive or UTC whole-second timestamps; other offsets and mixed clocks are rejected. |
