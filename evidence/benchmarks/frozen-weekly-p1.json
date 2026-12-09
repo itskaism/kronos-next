@@ -1,0 +1,586 @@
+{
+  "protocol": "P1-7550852852",
+  "seed": 651,
+  "device": "cuda",
+  "hardware": "NVIDIA GeForce RTX 4090",
+  "python": "3.12.3",
+  "torch": "2.13.0+cu130",
+  "numpy": "1.26.4",
+  "pandas": "2.2.2",
+  "code_and_manifest_sha256": {
+    "examples/frozen_pilot.py": "51cf243566506702303b7059eb2c362715e9f3d5adb99cd24b548961ca4726e6",
+    "model/kronos.py": "f7f634bfb396f57956bf3ad14982c576fb214b1ee4b4a2763ea2e2ad184be313",
+    "model/module.py": "d07c69bad2afd2c70a90eacb639ef08bd5cb853389e5ff8ec591b5fdc17d3607",
+    "kronos_ops/paired_evidence.py": "f18c2e3b66e0b52ba568f6c4450d61fe429a899e2bde968fe6e09c16acf50fa9",
+    "evidence/checkpoint-manifest.json": "4451708273320d76faa4b2a838d7c8c2c9fe1e65cc9613a3ac7539c85a80dc95"
+  },
+  "domains": {
+    "eurusd": {
+      "source_sha256": "10f6d1b9d665b282876858c76999517c7a130547b1eccb0f9be81a4f21731738",
+      "available_windows": 803,
+      "held_out": 156,
+      "controls": {
+        "future_mutation_unchanged": true,
+        "past_mutation_detected": true,
+        "missing_week_excluded": true,
+        "planted_vs_shuffled": true
+      },
+      "features_sha256": "53f7a54cc2e045952e4cc71bc600d14fd7f7ffa4b6e3f77ad05bf8044d396a07",
+      "cohort_hash": "cdc22cfca7f11fdc401b91d5f2b8697a711b1700ddd39066fd962babe6a6710f",
+      "folds": [
+        {
+          "year": 2023,
+          "train": 646,
+          "test": 52,
+          "last_train_target": "2022-12-30",
+          "first_test_origin": "2022-12-30",
+          "metrics": {
+            "persistence": {
+              "mean_absolute_return_error": 0.006814034313775049,
+              "sign_agreement": 0.038461538461538464
+            },
+            "momentum": {
+              "mean_absolute_return_error": 0.009845350505155318,
+              "sign_agreement": 0.5
+            },
+            "reversal": {
+              "mean_absolute_return_error": 0.010600337968819004,
+              "sign_agreement": 0.4230769230769231
+            },
+            "technical": {
+              "mean_absolute_return_error": 0.007013805213515233,
+              "sign_agreement": 0.46153846153846156
+            },
+            "frozen": {
+              "mean_absolute_return_error": 0.009526005486820071,
+              "sign_agreement": 0.6153846153846154
+            },
+            "combined": {
+              "mean_absolute_return_error": 0.00956038784080519,
+              "sign_agreement": 0.5769230769230769
+            },
+            "shuffled_combined": {
+              "mean_absolute_return_error": 0.0095287890764871,
+              "sign_agreement": 0.5576923076923077
+            }
+          }
+        },
+        {
+          "year": 2024,
+          "train": 698,
+          "test": 52,
+          "last_train_target": "2023-12-29",
+          "first_test_origin": "2023-12-29",
+          "metrics": {
+            "persistence": {
+              "mean_absolute_return_error": 0.0056643139441459175,
+              "sign_agreement": 0.019230769230769232
+            },
+            "momentum": {
+              "mean_absolute_return_error": 0.00819567785459058,
+              "sign_agreement": 0.5769230769230769
+            },
+            "reversal": {
+              "mean_absolute_return_error": 0.009094729972619184,
+              "sign_agreement": 0.38461538461538464
+            },
+            "technical": {
+              "mean_absolute_return_error": 0.005742668297814687,
+              "sign_agreement": 0.46153846153846156
+            },
+            "frozen": {
+              "mean_absolute_return_error": 0.008857728050053944,
+              "sign_agreement": 0.5
+            },
+            "combined": {
+              "mean_absolute_return_error": 0.008855971418313525,
+              "sign_agreement": 0.5192307692307693
+            },
+            "shuffled_combined": {
+              "mean_absolute_return_error": 0.00874310565989556,
+              "sign_agreement": 0.5
+            }
+          }
+        },
+        {
+          "year": 2025,
+          "train": 750,
+          "test": 52,
+          "last_train_target": "2024-12-27",
+          "first_test_origin": "2024-12-27",
+          "metrics": {
+            "persistence": {
+              "mean_absolute_return_error": 0.007885094656106725,
+              "sign_agreement": 0.0
+            },
+            "momentum": {
+              "mean_absolute_return_error": 0.012339657686622969,
+              "sign_agreement": 0.40384615384615385
+            },
+            "reversal": {
+              "mean_absolute_return_error": 0.01088006369833169,
+              "sign_agreement": 0.5961538461538461
+            },
+            "technical": {
+              "mean_absolute_return_error": 0.008069589060369331,
+              "sign_agreement": 0.38461538461538464
+            },
+            "frozen": {
+              "mean_absolute_return_error": 0.009937438584913309,
+              "sign_agreement": 0.5384615384615384
+            },
+            "combined": {
+              "mean_absolute_return_error": 0.009850094881660967,
+              "sign_agreement": 0.5192307692307693
+            },
+            "shuffled_combined": {
+              "mean_absolute_return_error": 0.010643256269050686,
+              "sign_agreement": 0.4807692307692308
+            }
+          }
+        }
+      ],
+      "comparisons": {
+        "technical": {
+          "schema_version": 1,
+          "plan_hash": "cdc22cfca7f11fdc401b91d5f2b8697a711b1700ddd39066fd962babe6a6710f",
+          "baseline": "technical",
+          "interval_level": 0.95,
+          "reports": {
+            "persistence": {
+              "mean_loss": 0.006787814304675897,
+              "difference_vs_baseline": -0.0001542065525571863,
+              "difference_interval": [
+                -0.0002805930027367964,
+                -2.5814904954624434e-05
+              ],
+              "draw_means_hash": "08b1b5c0957017164800aee078b7bfdd6cfd2dd72346f29b8dd7a583f3ccf4eb"
+            },
+            "momentum": {
+              "mean_loss": 0.010126895348789623,
+              "difference_vs_baseline": 0.0031848744915565393,
+              "difference_interval": [
+                0.002278373894175959,
+                0.004088592114137044
+              ],
+              "draw_means_hash": "5ff94cf8943b00cea5c910e3fb446f9c3e865c9dae4b1b864a4b9a2a0bfa20ea"
+            },
+            "reversal": {
+              "mean_loss": 0.010191710546589959,
+              "difference_vs_baseline": 0.003249689689356876,
+              "difference_interval": [
+                0.0022616011149117683,
+                0.004449104559441494
+              ],
+              "draw_means_hash": "38c7656603355a86d064da9bf6f98940e388ecf25f8397c9f707284b182fa7b2"
+            },
+            "technical": {
+              "mean_loss": 0.006942020857233084,
+              "difference_vs_baseline": 0.0,
+              "difference_interval": [
+                0.0,
+                0.0
+              ],
+              "draw_means_hash": "ffb15e33764035e12c6adb54bd85c1105d2900c79165a966c394c9c2d6009a51"
+            },
+            "frozen": {
+              "mean_loss": 0.00944039070726244,
+              "difference_vs_baseline": 0.0024983698500293566,
+              "difference_interval": [
+                0.0011176702999112884,
+                0.003858270846444381
+              ],
+              "draw_means_hash": "0f952e235c2bbc9f98b5edf8112e09219d5b35e48f86dd022a9e61597fa91587"
+            },
+            "combined": {
+              "mean_loss": 0.009422151380259893,
+              "difference_vs_baseline": 0.0024801305230268095,
+              "difference_interval": [
+                0.0009994509322737754,
+                0.003974439918364062
+              ],
+              "draw_means_hash": "28d978ee1d963c4b0442ea764582a213d67a22e23d0934621be75c14680e69d7"
+            },
+            "shuffled_combined": {
+              "mean_loss": 0.009638383668477782,
+              "difference_vs_baseline": 0.0026963628112446985,
+              "difference_interval": [
+                0.0016615223068128003,
+                0.003970498108168586
+              ],
+              "draw_means_hash": "e8dec90bd462bde2cb614e2b241e3c2c1356d2ab9c2b42727962596205724547"
+            }
+          },
+          "lower_loss_is_better": true,
+          "multiplicity_adjusted": false,
+          "selection_claim": false,
+          "loss_hash": "6bb869d73eb5adc74be89f7e0d07b300d322b89a803fdc64766d263a247c59de",
+          "comparison_hash": "bdd84c7ea1b3a8b3a4fda2f53833465f9c295a45588c01acb1438d28697d0cdc"
+        },
+        "persistence": {
+          "schema_version": 1,
+          "plan_hash": "cdc22cfca7f11fdc401b91d5f2b8697a711b1700ddd39066fd962babe6a6710f",
+          "baseline": "persistence",
+          "interval_level": 0.95,
+          "reports": {
+            "persistence": {
+              "mean_loss": 0.006787814304675897,
+              "difference_vs_baseline": 0.0,
+              "difference_interval": [
+                0.0,
+                0.0
+              ],
+              "draw_means_hash": "ffb15e33764035e12c6adb54bd85c1105d2900c79165a966c394c9c2d6009a51"
+            },
+            "momentum": {
+              "mean_loss": 0.010126895348789623,
+              "difference_vs_baseline": 0.0033390810441137255,
+              "difference_interval": [
+                0.0024231001955646405,
+                0.004217209692937092
+              ],
+              "draw_means_hash": "2276b6f5c8285112eaacdbea4ce5fff40a0dfba22b6d1636883f6763c38d4e85"
+            },
+            "reversal": {
+              "mean_loss": 0.010191710546589959,
+              "difference_vs_baseline": 0.0034038962419140617,
+              "difference_interval": [
+                0.002380030739510313,
+                0.004632411114593123
+              ],
+              "draw_means_hash": "4cfb74342eed81c87fef6e97f385b4054afc1ba66664da236996c75106d654df"
+            },
+            "technical": {
+              "mean_loss": 0.006942020857233084,
+              "difference_vs_baseline": 0.0001542065525571863,
+              "difference_interval": [
+                2.5814904954624434e-05,
+                0.0002805930027367964
+              ],
+              "draw_means_hash": "e65edcaf71d3ae69361661abe7755872e06f4f75ee8b2988109a5f6cc610bf59"
+            },
+            "frozen": {
+              "mean_loss": 0.00944039070726244,
+              "difference_vs_baseline": 0.002652576402586543,
+              "difference_interval": [
+                0.0012567064214028911,
+                0.0040219940425664635
+              ],
+              "draw_means_hash": "edfd8177cf00f18b255d3ed31cbb1cb49a1a07eb93ab62b69feaa4aa36e60f82"
+            },
+            "combined": {
+              "mean_loss": 0.009422151380259893,
+              "difference_vs_baseline": 0.0026343370755839957,
+              "difference_interval": [
+                0.0011303398002581772,
+                0.0041557617858423695
+              ],
+              "draw_means_hash": "76d8a0e2a1ae04417f9923592acde0c4e872fbdf8164ee21b1de82af7e6f96da"
+            },
+            "shuffled_combined": {
+              "mean_loss": 0.009638383668477782,
+              "difference_vs_baseline": 0.002850569363801884,
+              "difference_interval": [
+                0.0017854562799454246,
+                0.004097876473754712
+              ],
+              "draw_means_hash": "52777fb285678d3413cbe513ebd4e4eb59d163e86aa0390fa9ea1e8529a7904c"
+            }
+          },
+          "lower_loss_is_better": true,
+          "multiplicity_adjusted": false,
+          "selection_claim": false,
+          "loss_hash": "6bb869d73eb5adc74be89f7e0d07b300d322b89a803fdc64766d263a247c59de",
+          "comparison_hash": "65c58d9e818a8b0e3de6b657bcf9c29f0c9b17a6cecd32f19f79182c9a0f6fc3"
+        }
+      },
+      "passes_pilot_bar": false
+    },
+    "brent": {
+      "source_sha256": "a13b168a800c567c96ba0b671f22199b4d9a537631435271973608c135d86a2e",
+      "available_windows": 803,
+      "held_out": 156,
+      "controls": {
+        "future_mutation_unchanged": true,
+        "past_mutation_detected": true,
+        "missing_week_excluded": true,
+        "planted_vs_shuffled": true
+      },
+      "features_sha256": "3f56af4056858ece66172252d73816c6d2ce99b19dd192b5206d59eadd6ac3c3",
+      "cohort_hash": "cdc22cfca7f11fdc401b91d5f2b8697a711b1700ddd39066fd962babe6a6710f",
+      "folds": [
+        {
+          "year": 2023,
+          "train": 646,
+          "test": 52,
+          "last_train_target": "2022-12-30",
+          "first_test_origin": "2022-12-30",
+          "metrics": {
+            "persistence": {
+              "mean_absolute_return_error": 0.037587830021888785,
+              "sign_agreement": 0.0
+            },
+            "momentum": {
+              "mean_absolute_return_error": 0.051139736376192485,
+              "sign_agreement": 0.5576923076923077
+            },
+            "reversal": {
+              "mean_absolute_return_error": 0.05281260477687719,
+              "sign_agreement": 0.4423076923076923
+            },
+            "technical": {
+              "mean_absolute_return_error": 0.038720596387917396,
+              "sign_agreement": 0.46153846153846156
+            },
+            "frozen": {
+              "mean_absolute_return_error": 0.050377383563444934,
+              "sign_agreement": 0.46153846153846156
+            },
+            "combined": {
+              "mean_absolute_return_error": 0.050115075336488964,
+              "sign_agreement": 0.4423076923076923
+            },
+            "shuffled_combined": {
+              "mean_absolute_return_error": 0.04437384021827128,
+              "sign_agreement": 0.5769230769230769
+            }
+          }
+        },
+        {
+          "year": 2024,
+          "train": 698,
+          "test": 52,
+          "last_train_target": "2023-12-29",
+          "first_test_origin": "2023-12-29",
+          "metrics": {
+            "persistence": {
+              "mean_absolute_return_error": 0.027931575008626332,
+              "sign_agreement": 0.0
+            },
+            "momentum": {
+              "mean_absolute_return_error": 0.04636053985443103,
+              "sign_agreement": 0.40384615384615385
+            },
+            "reversal": {
+              "mean_absolute_return_error": 0.036716984810566025,
+              "sign_agreement": 0.5961538461538461
+            },
+            "technical": {
+              "mean_absolute_return_error": 0.029255506693863294,
+              "sign_agreement": 0.5192307692307693
+            },
+            "frozen": {
+              "mean_absolute_return_error": 0.04724595722955442,
+              "sign_agreement": 0.5192307692307693
+            },
+            "combined": {
+              "mean_absolute_return_error": 0.04709056207939132,
+              "sign_agreement": 0.4807692307692308
+            },
+            "shuffled_combined": {
+              "mean_absolute_return_error": 0.04227395230402227,
+              "sign_agreement": 0.5192307692307693
+            }
+          }
+        },
+        {
+          "year": 2025,
+          "train": 750,
+          "test": 52,
+          "last_train_target": "2024-12-27",
+          "first_test_origin": "2024-12-27",
+          "metrics": {
+            "persistence": {
+              "mean_absolute_return_error": 0.03248614243412102,
+              "sign_agreement": 0.0
+            },
+            "momentum": {
+              "mean_absolute_return_error": 0.04759984730510132,
+              "sign_agreement": 0.5
+            },
+            "reversal": {
+              "mean_absolute_return_error": 0.04365000309931001,
+              "sign_agreement": 0.5
+            },
+            "technical": {
+              "mean_absolute_return_error": 0.03274442301949205,
+              "sign_agreement": 0.4807692307692308
+            },
+            "frozen": {
+              "mean_absolute_return_error": 0.05054887086429457,
+              "sign_agreement": 0.4807692307692308
+            },
+            "combined": {
+              "mean_absolute_return_error": 0.050321246052141645,
+              "sign_agreement": 0.4230769230769231
+            },
+            "shuffled_combined": {
+              "mean_absolute_return_error": 0.04081881851467676,
+              "sign_agreement": 0.5769230769230769
+            }
+          }
+        }
+      ],
+      "comparisons": {
+        "technical": {
+          "schema_version": 1,
+          "plan_hash": "cdc22cfca7f11fdc401b91d5f2b8697a711b1700ddd39066fd962babe6a6710f",
+          "baseline": "technical",
+          "interval_level": 0.95,
+          "reports": {
+            "persistence": {
+              "mean_loss": 0.03266851582154538,
+              "difference_vs_baseline": -0.0009049928788788681,
+              "difference_interval": [
+                -0.001715113731431994,
+                -1.7402801313823804e-05
+              ],
+              "draw_means_hash": "aeddf3528f359fb2a1e733f54fe7710819750ed84a971b3188ed6aad3d52e4f3"
+            },
+            "momentum": {
+              "mean_loss": 0.048366707845241615,
+              "difference_vs_baseline": 0.014793199144817368,
+              "difference_interval": [
+                0.009720364475608626,
+                0.01905679864360159
+              ],
+              "draw_means_hash": "11b3509fec77d061a1ee59f8dc9ebcb1d468ae094c9c78f1026e35e595760e5c"
+            },
+            "reversal": {
+              "mean_loss": 0.04439319756225108,
+              "difference_vs_baseline": 0.01081968886182683,
+              "difference_interval": [
+                0.006381957930443173,
+                0.016491220948523688
+              ],
+              "draw_means_hash": "40bd97e4c4860bfd4e3be001f22574d6538c40db781cd5010d2ffca584c9b7f6"
+            },
+            "technical": {
+              "mean_loss": 0.033573508700424255,
+              "difference_vs_baseline": 0.0,
+              "difference_interval": [
+                0.0,
+                0.0
+              ],
+              "draw_means_hash": "ffb15e33764035e12c6adb54bd85c1105d2900c79165a966c394c9c2d6009a51"
+            },
+            "frozen": {
+              "mean_loss": 0.04939073721909798,
+              "difference_vs_baseline": 0.01581722851867373,
+              "difference_interval": [
+                0.009761280765545376,
+                0.023787498680477377
+              ],
+              "draw_means_hash": "c944aa863fe66bf7faed4774063bab8beb2c5c7fd10ec5b61e51ecac33238e60"
+            },
+            "combined": {
+              "mean_loss": 0.04917562782267398,
+              "difference_vs_baseline": 0.01560211912224973,
+              "difference_interval": [
+                0.00944579267627157,
+                0.023729427338914304
+              ],
+              "draw_means_hash": "bea0d1a238c62b5838578607870b39bb593fb7fe0a0f5bcb0bb37e173956075e"
+            },
+            "shuffled_combined": {
+              "mean_loss": 0.042488870345656765,
+              "difference_vs_baseline": 0.008915361645232519,
+              "difference_interval": [
+                0.005319453502145597,
+                0.01454686396457538
+              ],
+              "draw_means_hash": "c36d1db44875507aff37bcff0f6220b40ff871d43871d79dbef756b189b64faa"
+            }
+          },
+          "lower_loss_is_better": true,
+          "multiplicity_adjusted": false,
+          "selection_claim": false,
+          "loss_hash": "4ee3e5957696ddae059cf2ff6463883673bfe9093bf3cfc17fefa0a0ecbbc53e",
+          "comparison_hash": "f42439a18bb70573ae3919325297e5d750d3259c6b2607fc9729d16c41ed08ac"
+        },
+        "persistence": {
+          "schema_version": 1,
+          "plan_hash": "cdc22cfca7f11fdc401b91d5f2b8697a711b1700ddd39066fd962babe6a6710f",
+          "baseline": "persistence",
+          "interval_level": 0.95,
+          "reports": {
+            "persistence": {
+              "mean_loss": 0.03266851582154538,
+              "difference_vs_baseline": 0.0,
+              "difference_interval": [
+                0.0,
+                0.0
+              ],
+              "draw_means_hash": "ffb15e33764035e12c6adb54bd85c1105d2900c79165a966c394c9c2d6009a51"
+            },
+            "momentum": {
+              "mean_loss": 0.048366707845241615,
+              "difference_vs_baseline": 0.01569819202369624,
+              "difference_interval": [
+                0.010263540370688985,
+                0.020381181108924097
+              ],
+              "draw_means_hash": "e60cb2ed52ac6aa30b51d70826f4df517bf61873a3abb3dab0169d88ff70c0e4"
+            },
+            "reversal": {
+              "mean_loss": 0.04439319756225108,
+              "difference_vs_baseline": 0.011724681740705697,
+              "difference_interval": [
+                0.007819934112338733,
+                0.016996737679624074
+              ],
+              "draw_means_hash": "c55a065984c6220024f3fe2b332c77c4a9857831ba9e05a57c7069224cce1ce3"
+            },
+            "technical": {
+              "mean_loss": 0.033573508700424255,
+              "difference_vs_baseline": 0.0009049928788788681,
+              "difference_interval": [
+                1.7402801313823804e-05,
+                0.001715113731431994
+              ],
+              "draw_means_hash": "1ac5025e592a0b2e280a0a2a58d0521f524720ed6066b1210db95aec9f2fdf6c"
+            },
+            "frozen": {
+              "mean_loss": 0.04939073721909798,
+              "difference_vs_baseline": 0.016722221397552597,
+              "difference_interval": [
+                0.010875263461123396,
+                0.024337208504937213
+              ],
+              "draw_means_hash": "572af955855bf8630e41b8324584416fcb73abf7626b6df01c4b963c33f1c87a"
+            },
+            "combined": {
+              "mean_loss": 0.04917562782267398,
+              "difference_vs_baseline": 0.016507112001128598,
+              "difference_interval": [
+                0.010290528111694118,
+                0.024213247079754436
+              ],
+              "draw_means_hash": "d1b6da018c2dac8c1123e7fff8a68798bda2dfd325d7a393cfd073f7d20f7e13"
+            },
+            "shuffled_combined": {
+              "mean_loss": 0.042488870345656765,
+              "difference_vs_baseline": 0.009820354524111386,
+              "difference_interval": [
+                0.005893580525921047,
+                0.015652262430670267
+              ],
+              "draw_means_hash": "37a2ed35d18bc4e11e8cf580c9607bea0c23a26ea2779540a3776ba99528e08f"
+            }
+          },
+          "lower_loss_is_better": true,
+          "multiplicity_adjusted": false,
+          "selection_claim": false,
+          "loss_hash": "4ee3e5957696ddae059cf2ff6463883673bfe9093bf3cfc17fefa0a0ecbbc53e",
+          "comparison_hash": "15f2c2de3ad305b6d2df74ca025d60e8155d20e1cd98d5a0516493ef1ffbc762"
+        }
+      },
+      "passes_pilot_bar": false
+    }
+  },
+  "passes_pilot_bar": false,
+  "promotion_authorized": false,
+  "full_local_receipt_sha256": "8611dfb78d5eaa0eb3f81456ec4eddebe1bcec38300c32294eaccd3f0891028c",
+  "reproduce": "HF_HUB_OFFLINE=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m examples.frozen_pilot --eurusd fx.csv --brent brent.csv --device cuda --out p1.json",
+  "notes": "Aggregate measurements only. The source hashes bind the archived daily observations, not first-publication vintages. No raw prices, origin rows or model weights are distributed."
+}

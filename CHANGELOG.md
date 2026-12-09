@@ -28,6 +28,7 @@ repository.
 - Document paired predictor-training ablations using existing configurations and ordinary run logs.
 
 - Add aligned raw, reversal-surrogate and residual-forecast information coefficients for evaluation.
+- A runnable weekly EUR/USD and Brent research pilot compares frozen features with technical features and the last observed price on the same forecast origins.
 
 - Pool explicitly declared CSV instruments in both trainers with per-symbol windows, normalization and complete source identity checks.
 
