@@ -114,7 +114,9 @@ class GpuPreflightTests(unittest.TestCase):
     def test_cpu_or_wrong_gpu_placement_is_refused(self):
         for phase in ("input", "output"):
             for wrong_device in (FakeTorch.device("cpu", None), FakeTorch.device("cuda", 0)):
-                with self.subTest(phase=phase, wrong_device=wrong_device):
+                with self.subTest(
+                    phase=phase, device_type=wrong_device.type, device_index=wrong_device.index
+                ):
                     backend = FakeTorch(count=2)
                     backend.placements[(phase, 1)] = wrong_device
                     report = self.report(backend)
