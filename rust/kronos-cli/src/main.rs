@@ -9,7 +9,7 @@ use std::time::Instant;
 use kronos_engine::calendar::{civil_from_days, parse_timestamp, ClockKind};
 use kronos_engine::forecast::COLUMNS;
 use kronos_engine::{
-    Engine, ForecastRequest, InferenceOptions, SamplingParams, Series, SplitMix64,
+    Engine, ForecastOutput, ForecastRequest, InferenceOptions, SamplingParams, Series, SplitMix64,
 };
 use tch::Device;
 
@@ -481,6 +481,13 @@ fn forecast_json(o: &Options) -> Result<(), String> {
     use kronos_engine::interchange::{
         forecast_batch, parse_request, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
     };
+    if o.values.contains_key("timeframe") {
+        return Err(
+            "forecast-json does not support --timeframe; use forecast or bench for a \
+             timeframe-conditioned checkpoint"
+                .into(),
+        );
+    }
     let input: Box<dyn Read> = match o.text("request")? {
         "-" => Box::new(std::io::stdin()),
         path => Box::new(std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?),
@@ -545,6 +552,18 @@ mod tests {
         }
         let o = Options::parse(&["--quantiles-repaired".into()]).unwrap();
         assert!(quantile_levels(&o).is_err());
+    }
+
+    #[test]
+    fn forecast_json_refuses_timeframe_before_reading_the_request() {
+        let o = Options::parse(&[
+            "--timeframe".into(),
+            "H1".into(),
+            "--request".into(),
+            "/nonexistent/request.json".into(),
+        ])
+        .unwrap();
+        assert!(forecast_json(&o).unwrap_err().contains("--timeframe"));
     }
 
     #[test]
