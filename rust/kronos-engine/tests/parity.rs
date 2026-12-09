@@ -416,7 +416,7 @@ fn source(case: &Case) -> Box<dyn UniformSource> {
 }
 
 #[test]
-fn empirical_quantiles_match_numpy_goldens() {
+fn path_summaries_match_python_goldens() {
     let g = goldens();
     for (device_name, _) in g.devices() {
         for spec in g.meta["devices"][&device_name]["cases"].as_array().unwrap() {
@@ -452,6 +452,44 @@ fn empirical_quantiles_match_numpy_goldens() {
                     &t[&format!("quantiles_{kind}")],
                     1e-10,
                     1e-14,
+                );
+                use kronos_engine::path_risk::Touch;
+                let bounds = Vec::<f64>::try_from(&t["risk_levels"]).unwrap();
+                let hits = out.first_touch(bounds[0], bounds[1], repaired).unwrap();
+                let exc = out.excursions(bounds[2], repaired).unwrap();
+                for (key, values) in [
+                    ("volatility", out.volatility(repaired).unwrap()),
+                    ("favorable", exc.iter().map(|x| x.favorable).collect()),
+                    ("adverse", exc.iter().map(|x| x.adverse).collect()),
+                ] {
+                    assert_close(
+                        &format!("{device_name} {name} {key} {kind}"),
+                        &Tensor::from_slice(&values),
+                        &t[&format!("{key}_{kind}")],
+                        1e-12,
+                        1e-12,
+                    );
+                }
+                let codes: Vec<i64> = hits
+                    .iter()
+                    .map(|h| match h.outcome {
+                        Touch::Neither => 0,
+                        Touch::Lower => 1,
+                        Touch::Upper => 2,
+                        Touch::Both => 3,
+                    })
+                    .collect();
+                let steps: Vec<i64> = hits
+                    .iter()
+                    .map(|h| h.step.map_or(-1, |s| s as i64))
+                    .collect();
+                assert_eq!(
+                    codes,
+                    Vec::<i64>::try_from(&t[&format!("touch_{kind}")]).unwrap()
+                );
+                assert_eq!(
+                    steps,
+                    Vec::<i64>::try_from(&t[&format!("step_{kind}")]).unwrap()
                 );
             }
         }

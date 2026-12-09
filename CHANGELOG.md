@@ -24,6 +24,7 @@ repository.
 - Rust `forecast-json` accepts bounded batches of OHLC/OHLCV/OHLCVA series and returns raw/repaired paths and the existing mean with one model load. It reuses engine validation and imputation; allocation bounds use overflow-safe arithmetic.
 
 - Rust `forecast --quantiles` exposes linearly interpolated pointwise empirical quantiles, computed on raw paths by default with an explicit repaired-path option and checked against NumPy golden paths.
+- The Rust library can measure volatility, first barrier hits and favorable/adverse excursions separately on every raw or repaired forecast path.
 - Add paired moving-block bootstrap loss comparisons with shared chronological draws.
 - Add probabilities, Monte Carlo standard errors and Wilson intervals for boolean path events.
 - Document paired predictor-training ablations using existing configurations and ordinary run logs.

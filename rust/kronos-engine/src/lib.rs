@@ -13,6 +13,7 @@ pub mod error;
 pub mod forecast;
 pub mod interchange;
 pub mod nn;
+pub mod path_risk;
 pub mod predictor;
 pub mod sampling;
 pub mod tokenizer;
