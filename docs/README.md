@@ -54,6 +54,37 @@ and not distributed.
 - [Model research decision](model-research-decision.md): the volatility
   benchmark against Log-HAR.
 
+### Frozen weekly-price pilot
+
+[Pilot P1](https://github.com/itskaism/kronos-next/issues/65#issuecomment-7550852852)
+compares technical features, frozen Small features and their combination against
+a weekly random walk on EUR/USD and Brent. Each year is scored with a model fitted
+only on past weekly labels. The inputs are daily reference marks aggregated to
+weekly first/high/low/last, not tradable OHLC or point-in-time publication vintages.
+There is no turnover, execution or return-on-capital estimate.
+
+With the pinned Small/base-tokenizer pair in your local Hub cache, run from the
+repository root:
+
+```bash
+curl -qfsS https://raw.githubusercontent.com/datasets/exchange-rates/187f9428eab77b2bd169663fe877a77205a65130/data/daily.csv -o fx.csv
+curl -qfsS https://raw.githubusercontent.com/datasets/oil-prices/275c829f1d29d3dc5cad26a1b09eed8560c55107/data/brent-daily.csv -o brent.csv
+HF_HUB_OFFLINE=1 python -m examples.frozen_pilot --eurusd fx.csv --brent brent.csv --device cuda --out p1.json
+```
+
+The script checks the input and checkpoint hashes before use. `--device cpu`
+also supports inference. The local JSON contains all origins and trial arms,
+fold boundaries, error and direction metrics, paired intervals, controls and
+source hashes. The untrained random walk predicts no change, so its sign agrees
+only with an unchanged mark. The test periods overlap previous research and
+pretraining exposure is not known. Data: Federal Reserve H.10 and U.S. Energy
+Information Administration spot prices, via the pinned Data Packages above.
+
+In the [registered run](../evidence/benchmarks/frozen-weekly-p1.json), adding
+frozen features increased mean error relative to both technical features alone
+and the random walk on each instrument (156 weekly forecasts per instrument).
+This candidate did not pass the registered criterion.
+
 ## Evidence and security
 
 - [Checkpoint evidence](checkpoint-evidence.md): the pinned checkpoint and
