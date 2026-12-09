@@ -175,9 +175,23 @@ def run_forecast(predictor, bars, case, uniforms):
     }
     levels = np.array([0.0, 0.1, 0.5, 0.9, 1.0], dtype=np.float64)
     tensors["quantile_levels"] = torch.from_numpy(levels)
+    from model.forecast import ForecastResult
+    risk = ForecastResult(tensors["raw"].numpy()[None], tensors["repaired"].numpy()[None],
+                          result.timestamps, result.metadata)
+    entry = float(history["close"].iloc[-1])
+    lower, upper = entry * .999, entry * 1.001
+    tensors["risk_levels"] = torch.tensor([lower, upper, entry], dtype=torch.float64)
     for kind in ("raw", "repaired"):
         tensors[f"quantiles_{kind}"] = torch.from_numpy(np.quantile(
             tensors[kind].numpy(), levels, axis=0, method="linear"))
+        hit = risk.first_touch(lower, upper, kind=kind)
+        exc = risk.excursions(entry, kind=kind)
+        for key, values in (("volatility", risk.volatility(kind=kind)),
+                            ("favorable", exc["favorable"]), ("adverse", exc["adverse"]),
+                            ("step", hit["step"])):
+            tensors[f"{key}_{kind}"] = torch.from_numpy(values[0])
+        names = ["neither", "lower", "upper", "both"]
+        tensors[f"touch_{kind}"] = torch.tensor([names.index(v) for v in hit["outcome"][0]])
     if uniforms is not None:
         if recorder.position != len(uniforms):
             raise SystemExit(f"{case['name']}: used {recorder.position} of {len(uniforms)} uniforms")
