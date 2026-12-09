@@ -15,6 +15,12 @@ class NativeForecastEngine:
         self._engine = NativeEngine(model_dir, tokenizer_dir, device=device, max_context=max_context, clip=clip,
                                     evidence=evidence)
 
+    @property
+    def loaded_files(self):
+        """SHA-256 identities of the exact config/weights buffers consumed, or None without evidence."""
+        value = self._engine.evidence_json
+        return None if value is None else json.loads(value)['files']
+
     def forecast(self, request):
         payload = json.dumps(request, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode()
         return _validate_response(json.loads(self._engine.forecast_json(payload)), request)

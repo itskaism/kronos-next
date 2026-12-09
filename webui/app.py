@@ -694,7 +694,16 @@ def load_model():
         if model_config is None:
             return jsonify(error="Model is not registered or its completed checkpoint is unavailable"), 400
         local_model = None
-        if "training_job_id" in model_config:
+        backend = os.environ.get('KRONOS_WEB_FORECAST_BACKEND', 'torch')
+        if backend not in {'native', 'torch'}:
+            return jsonify(error="Invalid forecast backend in the private server configuration"), 503
+        if backend == 'native':
+            if 'training_job_id' in model_config or device not in ('cpu', 'cuda', 'cuda:0'):
+                return jsonify(error="Native web inference supports released models on CPU or CUDA device zero"), 400
+            from webui.native_forecast import load_registered_native
+            new_predictor = load_registered_native(model_config, device)
+            new_tokenizer, new_model = None, new_predictor.model
+        elif "training_job_id" in model_config:
             local_model = training_manager().resolve_model(model_config["training_job_id"])
             from kronos_ops.research_training import _load_models
             try:
@@ -712,12 +721,13 @@ def load_model():
             new_tokenizer = KronosTokenizer.from_pretrained(
                 tokenizer_id, revision=PINNED_HUB_REVISIONS.get(tokenizer_id), strict=True)
             new_model = Kronos.from_pretrained(model_id, revision=PINNED_HUB_REVISIONS.get(model_id), strict=True)
-        sources = ((local_model["predictor"], local_model["tokenizer"]) if local_model
-                   else (model_config["model_id"], model_config["tokenizer_id"]))
-        require_pair(new_model, new_tokenizer, model_source=sources[0], tokenizer_source=sources[1])
-        new_predictor = KronosPredictor(
-            new_model, new_tokenizer, device=device, max_context=model_config["context_length"],
-        )
+        if backend == 'torch':
+            sources = ((local_model["predictor"], local_model["tokenizer"]) if local_model
+                       else (model_config["model_id"], model_config["tokenizer_id"]))
+            require_pair(new_model, new_tokenizer, model_source=sources[0], tokenizer_source=sources[1])
+            new_predictor = KronosPredictor(
+                new_model, new_tokenizer, device=device, max_context=model_config["context_length"],
+            )
         tokenizer, model, predictor = new_tokenizer, new_model, new_predictor
         _loaded_model_identity = local_model["checkpoint_identity"] if local_model else None
         _loaded_model_key = model_key
