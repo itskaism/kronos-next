@@ -61,7 +61,7 @@ kernel tool at an early stage.
 | Python feature | State in Rust |
 |---|---|
 | Several series per request (`forecast_batch`, `predict_batch`) | `forecast-json` executes independent series sequentially with one model load. |
-| Timeframe-conditioned checkpoints (`timeframes` in `config.json`) | Refused at load. |
+| Timeframe-conditioned checkpoints (`timeframes` in `config.json`) | Supported through explicit `--timeframe` (`forecast`, `bench`) / `InferenceOptions`; `forecast-json` refuses them. Numerical fixtures are synthetic, not evidence of forecast quality. |
 | `torch.multinomial` with a seeded torch generator | Replaced by an inverse-CDF draw fed by SplitMix64 uniforms. The same seed gives other paths than Python; the distribution is the same (see Parity). |
 | `ForecastResult`: quantiles, per-path statistics, checks, metadata and provenance hashes | Raw/repaired paths, mean and pointwise empirical quantiles are available; checks, full statistics and provenance are not ported. |
 | Chunked path generation (`kronos_ops/forecast_chunks.py`) | Not ported. |
@@ -422,6 +422,10 @@ the existing engine bounds; this interface does not silently repartition paths
 or introduce a second workspace formula. Large jobs can submit explicit separate
 batches. There are no checkpoint trust receipts or implicit calibration claims.
 
+The JSON schema has no timeframe field. `forecast-json` refuses `--timeframe`
+before reading the request, and a timeframe-conditioned checkpoint fails its first
+series because the engine requires an explicit timeframe; use `forecast` for those.
+
 ## Python process client for offline batches
 
 `kronos_ops.rust_client.forecast_rust` sends a whole JSON batch to one local
@@ -453,3 +457,44 @@ a missing executable is a failure, not a silently skipped test. Native tests
 exercise two-series batches, independent ordering, repeated calls, missing
 channels, malformed requests and both cache policies across a sliding window.
 Small stand-in workers separately test process failures and response validation.
+
+## Explicit timeframe conditioning
+
+Conditioned checkpoints declare `timeframes` in `config.json`. Pass an exact
+supported name with `kronos-rs forecast ... --timeframe H1` or `bench ...
+--timeframe H1`; `forecast --timeframe H1 --quantiles 0.1,0.9` summarizes the
+conditioned paths. The library uses `Engine::forecast_with_options` and
+`InferenceOptions { timeframe: Some("H1") }`. Legacy checkpoints keep
+`Engine::forecast` and reject timeframe arguments. A conditioned checkpoint
+requires a supported name; the engine does not infer identity from candle spacing.
+
+Canonical IDs are fixed (`M1,M5,M15,M30,H1,H4,D1,W1,MN1`), independently of the
+checkpoint's selected ordering. Embedding shape, stamp identities and cache
+identity are validated. A cache cannot switch identity after prefill.
+
+The synthetic conditioned fixture covers H1/M5 components and both greedy and
+sampled forecasts, with cache on/off across a context slide. Recorded uniforms
+replay sampled draws through the same inverse-CDF scheme used by the pinned
+parity suite. These tests establish numerical compatibility, not trained quality.
+Fixtures and native tests run on each requested available device.
+
+For **required CUDA evidence**, use a CUDA-enabled Python torch and native
+libtorch, then run (from the repository root):
+
+```bash
+HF_HUB_OFFLINE=1 .venv/bin/python rust/parity/make_goldens.py \
+  --out /tmp/kronos-cuda-goldens --devices cpu,cuda --require-cuda
+cd rust
+KRONOS_GOLDEN_DIR=/tmp/kronos-cuda-goldens KRONOS_REQUIRE_CUDA=1 \
+  cargo test --release --locked --test parity -- --nocapture
+```
+
+Both commands fail if required CUDA coverage is unavailable; ordinary CPU CI
+continues to run the CPU conditioned cases. CUDA parameterization alone is not
+proof of a CUDA execution: retain the native output and device/version metadata
+when reporting a GPU result. These commands passed at revision 7bbd893, before
+the JSON batch and quantile integration, on one NVIDIA GeForce RTX 4090 (driver
+610.88) with Python torch 2.13.0+cu130 and native libtorch 2.11.0+cu130 (CUDA
+13.0): all four parity tests, including the CUDA H1/M5 synthetic conditioned
+components and greedy/sampled forecasts with the cache on and off. That is
+numerical compatibility on synthetic weights, not evidence of forecast quality.

@@ -37,6 +37,7 @@ import torch.nn.functional as F
 from safetensors.torch import save_file
 
 from parity_common import MODEL_REPO, TOKENIZER_REPO, load_models, resolve_checkpoint, synthetic_bars
+from conditioned_fixture import write_conditioned_fixture
 
 import model.kronos as kronos_module
 from model import KronosPredictor
@@ -236,9 +237,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--out", required=True, help="output folder (keep it outside git)")
     parser.add_argument("--devices", default="cpu,cuda", help="comma-separated: cpu, cuda")
+    parser.add_argument("--require-cuda", action="store_true",
+                        help="fail unless CUDA is requested and available; use for CUDA evidence")
     parser.add_argument("--model-dir", help="Kronos-small folder instead of the Hugging Face cache")
     parser.add_argument("--tokenizer-dir", help="Kronos-Tokenizer-base folder instead of the cache")
     args = parser.parse_args()
+    requested = args.devices.split(",")
+    if not requested or any(d not in ("cpu", "cuda") for d in requested) or len(set(requested)) != len(requested):
+        parser.error("--devices must contain cpu and/or cuda, without duplicates")
+    if args.require_cuda and ("cuda" not in requested or not torch.cuda.is_available()):
+        parser.error("--require-cuda needs --devices containing cuda and an available CUDA device")
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -282,6 +290,7 @@ def main() -> None:
             "cases": cases,
         }
         print(f"{device}: wrote {len(cases)} forecast cases, components and sampler goldens")
+    meta["synthetic_conditioned"] = write_conditioned_fixture(out, devices, Recorder)
     (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
 
 
