@@ -44,6 +44,8 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [Experimental direct variance residual head](research/v2-residual-pilot.md): continuous patches, missingness and a baseline-initialized multi-horizon head. No market-skill claim.
+
 Dated measurements by the maintainers. The evidence files they cite are local
 and not distributed.
 
