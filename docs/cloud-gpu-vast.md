@@ -1,5 +1,8 @@
 # Running on a Vast.ai GPU instance
 
+Already have a GPU session? Run the [one-command forecast](../README.md#run-a-forecast-on-a-cloud-gpu).
+You do not need the provider CLI or any of the rental steps below.
+
 This guide uses the official Vast.ai CLI to rent an NVIDIA GPU instance, prepare
 the locked Kronos environment, check CUDA with real tensor operations, export
 results and end the rental. The CLI belongs on the operator's machine; Kronos

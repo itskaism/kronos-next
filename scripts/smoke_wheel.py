@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CONSOLE_SCRIPTS = (
+    "kronos-forecast",
     "kronos-research",
     "kronos-dukascopy",
 )

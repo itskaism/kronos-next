@@ -20,6 +20,7 @@ pytestmark = pytest.mark.package
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_CONSOLE_SCRIPTS = {
+    "kronos-forecast",
     "kronos-research",
     "kronos-dukascopy",
 }
