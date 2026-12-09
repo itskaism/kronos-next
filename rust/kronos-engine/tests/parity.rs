@@ -453,6 +453,20 @@ fn path_summaries_match_python_goldens() {
                     1e-10,
                     1e-14,
                 );
+                let truth = Vec::<f64>::try_from(&t["score_truth"]).unwrap();
+                let scores: Vec<_> = out
+                    .score_channel(3, &truth, 0.9, repaired)
+                    .unwrap()
+                    .into_iter()
+                    .flat_map(|s| [s.crps, s.interval_score, f64::from(s.covered), s.width])
+                    .collect();
+                assert_close(
+                    &format!("{device_name} {name} scores {kind}"),
+                    &Tensor::from_slice(&scores).view([-1, 4]),
+                    &t[&format!("scores_{kind}")],
+                    1e-9,
+                    1e-12,
+                );
                 use kronos_engine::path_risk::Touch;
                 let bounds = Vec::<f64>::try_from(&t["risk_levels"]).unwrap();
                 let hits = out.first_touch(bounds[0], bounds[1], repaired).unwrap();

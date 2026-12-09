@@ -181,9 +181,19 @@ def run_forecast(predictor, bars, case, uniforms):
     entry = float(history["close"].iloc[-1])
     lower, upper = entry * .999, entry * 1.001
     tensors["risk_levels"] = torch.tensor([lower, upper, entry], dtype=torch.float64)
+    from kronos_ops.evaluation import compute_ensemble_metrics
+    observed = bars["close"].iloc[end:end + horizon].to_numpy(dtype=np.float64)
+    tensors["score_truth"] = torch.from_numpy(observed.copy())
     for kind in ("raw", "repaired"):
         tensors[f"quantiles_{kind}"] = torch.from_numpy(np.quantile(
             tensors[kind].numpy(), levels, axis=0, method="linear"))
+        rows = []
+        for step, value in enumerate(observed):
+            actual = pd.DataFrame({"origin_timestamp": [history["timestamps"].iloc[-1]],
+                                   "timestamps": [future.iloc[step]], "close": [value]})
+            metric = compute_ensemble_metrics(tensors[kind].numpy()[:, step, 3][None, :], actual, actual)
+            rows.append([metric[k] for k in ("crps", "interval_score", "coverage", "sharpness")])
+        tensors[f"scores_{kind}"] = torch.tensor(rows, dtype=torch.float64)
         hit = risk.first_touch(lower, upper, kind=kind)
         exc = risk.excursions(entry, kind=kind)
         for key, values in (("volatility", risk.volatility(kind=kind)),

@@ -105,6 +105,13 @@ frozen features increased mean error relative to both technical features alone
 and the random walk on each instrument (156 weekly forecasts per instrument).
 This candidate did not pass the registered criterion.
 
+For an uncertainty baseline on the same archives, run
+`python -m examples.weekly_distribution --eurusd fx.csv --brent brent.csv`.
+It compares a point mass at zero return with the empirical returns of the
+preceding 32 weekly closes. Results are grouped by instrument and target year:
+CRPS, central 90% interval score, coverage and width. These are historical
+reference marks, not verified delivery times, calibrated probabilities or trades.
+
 ## Evidence and security
 
 - [Checkpoint evidence](checkpoint-evidence.md): the pinned checkpoint and
