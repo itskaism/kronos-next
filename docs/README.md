@@ -112,6 +112,15 @@ preceding 32 weekly closes. Results are grouped by instrument and target year:
 CRPS, central 90% interval score, coverage and width. These are historical
 reference marks, not verified delivery times, calibrated probabilities or trades.
 
+For the multi-position cash-book diagnostic, run
+`python -m examples.weekly_cash_book --eurusd fx.csv --brent brent.csv`.
+It values two synthetic spot holdings plus cash and compares no trades with
+three declared fee levels. `kronos_ops.cash_portfolio` replays already settled
+fills, actual currency conversions, splits and signed cash flows. Quotes and
+FX marks have separate observation and availability times; no rate is inferred.
+Use unadjusted post-action marks and externally determined cash entitlements.
+It does not simulate execution, short margin, derivative expiry or tax rules.
+
 ## Evidence and security
 
 - [Checkpoint evidence](checkpoint-evidence.md): the pinned checkpoint and
