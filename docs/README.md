@@ -56,6 +56,24 @@ and not distributed.
 - [Model research decision](model-research-decision.md): the volatility
   benchmark against Log-HAR.
 
+### Weekly policy-rate pilot
+
+With the same two price archives as the [weekly-price pilot](#frozen-weekly-price-pilot),
+run `python -m examples.weekly_macro --eurusd fx.csv --brent brent.csv`.
+It tests technical-only, US policy-rate-only, and combined models against zero
+return. Each fit uses only earlier completed targets. The [statement snapshot](../evidence/benchmarks/fomc-statements-2021-25.json)
+lists the adopted ranges, source URLs and downloaded document hashes for the
+40 meetings in 2021–25. It excludes the strategy review, not an unfavorable result.
+No consensus, guidance or intraday delivery time is inferred.
+
+To audit extraction, save the [Board calendar](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm)
+as `index.html` and each linked statement in the snapshot (including the excluded
+document) under its original filename in the same directory, then run
+`python -m examples.fomc_statements DIRECTORY`. Later edits to the Board's pages
+can change the hashes; the stored snapshot fixes this experiment's inputs.
+Statement date plus eight calendar days at 00:00 UTC is a simulated delivery lag.
+Today's archived pages are not proof of what a historical feed delivered.
+
 ### Frozen weekly-price pilot
 
 [Pilot P1](https://github.com/itskaism/kronos-next/issues/65#issuecomment-7550852852)
