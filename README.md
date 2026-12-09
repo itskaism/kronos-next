@@ -74,6 +74,10 @@ Fine-tuning needs an NVIDIA GPU with CUDA. Check that the environment sees it:
 uv run python -c "import torch; assert torch.cuda.is_available(), 'CUDA is required for training'; print(torch.cuda.get_device_name(0))"
 ```
 
+For rented hardware, see [GPU instances on Vast.ai](docs/cloud-gpu-vast.md).
+The guide includes a CUDA operation preflight, one- and two-GPU allocations,
+and result export and rental cleanup.
+
 Inference runs on CPU, CUDA or Apple MPS. `from_pretrained` downloads weights
 from Hugging Face when they are not cached. For offline use, local folders and
 mirrors, see [Loading checkpoints](docs/loading-checkpoints.md).
