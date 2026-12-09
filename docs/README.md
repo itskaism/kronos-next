@@ -44,6 +44,8 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [Experimental multi-context encoder](research/v2-context-fusion.md): masked fusion, shared/domain ablations and direct task heads.
+
 - [Registered realized-variance pilot](research/v2-variance-runner.md): explicit intraday sessions, delivered labels and eight matched retrospective controls.
 
 - [Experimental V2 research sequence](research/v2-sequence.md): staged implementation, evidence gates and a proposed real-data protocol.
