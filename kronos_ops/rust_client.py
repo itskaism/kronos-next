@@ -45,6 +45,22 @@ def _validate_response(result, request):
         _require(isinstance(row, dict) and row.get('id') == spec['id'], 'Rust response series identity/order mismatch')
         horizon, samples = len(spec['future_timestamps']), spec['sample_count']
         _require(row.get('timestamps') == spec['future_timestamps'], 'Rust response horizon/sample/timestamp mismatch')
+        if 'chunk_size' in spec:
+            chunks = row.get('chunks')
+            _require(isinstance(chunks, list) and chunks, 'Rust response missing chunk information')
+            offset = 0
+            size = None
+            for part in chunks:
+                _require(isinstance(part, dict) and type(part.get('offset')) is int and part['offset'] == offset
+                         and type(part.get('count')) is int and 0 < part['count'] <= spec['chunk_size']
+                         and type(part.get('seed')) is int and 0 <= part['seed'] < 2 ** 64,
+                         'Invalid Rust chunk descriptor')
+                size = part['count'] if size is None else size
+                _require(part['count'] == min(size, samples - offset), 'Invalid Rust chunk size/order')
+                offset += part['count']
+            _require(offset == samples, 'Incomplete Rust chunk stream')
+            if len(chunks) == 1:
+                _require(chunks[0]['seed'] == spec['seed'], 'Single chunk changed the request seed')
         _rows(row.get('mean'), horizon, 'mean')
         for name in ('raw_paths', 'repaired_paths'):
             paths = row.get(name)
@@ -76,6 +92,8 @@ def forecast_rust(request, *, executable, model_dir, tokenizer_dir, device='cpu'
                 or type(item['sample_count']) is not int or item['sample_count'] <= 0
                 or type(item['seed']) is not int or not 0 <= item['seed'] < 2 ** 64):
             raise ValueError('Every series needs an id, future timestamps, positive sample count and uint64 seed')
+        if 'chunk_size' in item and (type(item['chunk_size']) is not int or not 0 < item['chunk_size'] < 2 ** 63):
+            raise ValueError('chunk_size must be a positive signed 64-bit integer')
     if device not in ('cpu', 'cuda', 'auto'):
         raise ValueError('device must be cpu, cuda or auto')
     if type(request.get('use_cache', False)) is not bool:

@@ -75,7 +75,7 @@ statistics. These methods do not average paths or change CLI/JSON output.
 | `torch.multinomial` with a seeded torch generator | Replaced by an inverse-CDF draw fed by SplitMix64 uniforms. The same seed gives other paths than Python; the distribution is the same (see Parity). |
 | `ForecastResult` | Paths, mean, empirical quantiles and the three per-path risk summaries are available. Python metadata, provenance hashes and the full result interchange format are not ported. |
 | Distribution evaluation | `ForecastOutput::score_channel` takes already aligned observations and returns per-step finite-ensemble CRPS, central interval score, inclusion and width. Callers must check timestamp identities; the method does not issue a pairing receipt. |
-| Chunked path generation (`kronos_ops/forecast_chunks.py`) | Not ported. |
+| Chunked path generation | `Engine::visit_chunks` streams independently seeded path groups under the engine workspace limits. `forecast-json` collects them only when `chunk_size` is supplied. Group sizes and seed derivation match Python; the stochastic token generator differs. |
 | ONNX backend | Not ported; this engine runs libtorch only. |
 | pandas inputs with timezones | The engine takes wall-clock seconds. The CLI accepts consistently naive or UTC whole-second timestamps; other offsets and mixed clocks are rejected. |
 | Python bindings | Explicit stdlib process client for offline batches; no in-process binding or transparent `KronosPredictor` replacement. |
@@ -428,10 +428,11 @@ uses its own SplitMix64 seed, so series order does not change its paths. This is
 not same-seed equivalence with PyTorch's multinomial generator.
 
 The adapter supports 1–64 series, at most two million retained output cells,
-32 MiB input and 128 MiB serialized output. An oversized single forecast fails
-the existing engine bounds; this interface does not silently repartition paths
-or introduce a second workspace formula. Large jobs can submit explicit separate
-batches. There are no checkpoint trust receipts or implicit calibration claims.
+32 MiB input and 128 MiB serialized output. By default an oversized forecast fails.
+Set a positive `chunk_size` on a series to split draws; the engine can lower
+it to fit its workspace. The response adds `chunks` with sample offset, count
+and seed. A single fitting chunk uses the request seed unchanged. Chunking does
+not bypass the aggregate output cap. There are no checkpoint trust receipts.
 
 The JSON schema has no timeframe field. `forecast-json` refuses `--timeframe`
 before reading the request, and a timeframe-conditioned checkpoint fails its first

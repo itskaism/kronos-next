@@ -242,26 +242,30 @@ impl Engine {
                 "Timestamps must be unique and increasing, the forecast after the context.",
             );
         }
-        let slots = (req.sample_count as u128)
-            .saturating_mul(history as u128 + req.pred_len as u128 + self.max_context as u128);
-        if slots > TOKEN_SLOT_BOUND as u128 {
+        let (slots, workspace) = self.sample_limits(history, req.pred_len);
+        if req.sample_count as u128 > slots {
             return request("Forecast request exceeds the 2,000,000 token-slot allocation bound.");
         }
-        let c = &self.model.config;
-        let workspace = (req.sample_count as u128)
-            .saturating_mul(self.max_context as u128)
-            .saturating_mul(c.d_model as u128)
-            .saturating_mul(2 * c.n_layers as u128 + 8)
-            .saturating_mul(4)
-            .saturating_add(
-                (history as u128)
-                    .saturating_mul(self.tokenizer.config.d_model as u128)
-                    .saturating_mul(32),
-            );
-        if workspace > WORKSPACE_BOUND as u128 {
+        if req.sample_count as u128 > workspace {
             return request("Forecast request exceeds the 1 GiB estimated workspace bound.");
         }
         Ok(history)
+    }
+
+    pub(crate) fn sample_limits(&self, history: i64, horizon: i64) -> (u128, u128) {
+        let context = self.max_context as u128;
+        let slots = TOKEN_SLOT_BOUND as u128 / (history as u128 + horizon as u128 + context);
+        let fixed = (history as u128)
+            .saturating_mul(self.tokenizer.config.d_model as u128)
+            .saturating_mul(32);
+        let per_path = context
+            .saturating_mul(self.model.config.d_model as u128)
+            .saturating_mul(2 * self.model.config.n_layers as u128 + 8)
+            .saturating_mul(4);
+        (
+            slots,
+            (WORKSPACE_BOUND as u128).saturating_sub(fixed) / per_path,
+        )
     }
 
     /// Forecasts `req.sample_count` paths of one series, drawing uniforms from `uniforms` in the order
