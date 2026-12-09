@@ -49,6 +49,25 @@ many of those defects, and accepts contributions. The model architecture,
 the paper and the released checkpoints belong to the upstream authors. This
 repository has not trained a new foundation model.
 
+## Run a forecast on a cloud GPU
+
+In a Linux terminal with an NVIDIA GPU enabled, a compatible CUDA driver and
+[uv](https://docs.astral.sh/uv/) installed, run:
+
+```bash
+uvx --python 3.12 --from git+https://github.com/itskaism/kronos-next kronos-forecast
+```
+
+The first run downloads PyTorch and the public Kronos-small checkpoints. It
+uses the GPU to forecast six hourly candles from **synthetic demo bars** and
+prints them as CSV. No checkout or provider API key is needed. The command
+does not rent a GPU, stop the machine or fall back to CPU.
+
+For your own bars, append `--csv bars.csv --freq 1h --steps 6`. The CSV needs
+`timestamps,open,high,low,close`; `volume` and `amount` are optional. For a
+market with session breaks, use `--csv bars.csv --future sessions.csv` instead:
+the `timestamps` column in that file lists the exact forecast times.
+
 ## Install
 
 Python 3.11, 3.12 or 3.13. The package is not on PyPI; install it from source with
@@ -68,16 +87,9 @@ and `--all-extras` for development. Use `kronos_next` for the public model
 imports; the existing `model`, `kronos_ops` and `finetune_csv` packages remain
 available. See the [package contract](docs/package-contract.md).
 
-Fine-tuning needs an NVIDIA GPU with CUDA. Check that the environment sees it:
-
-```bash
-uv run python -c "import torch; assert torch.cuda.is_available(), 'CUDA is required for training'; print(torch.cuda.get_device_name(0))"
-```
-
-To check the GPU, run `uv run python scripts/gpu_preflight.py --min-gpus 1`.
-It performs a matrix multiplication on every visible CUDA device. The
-[Vast.ai guide](docs/cloud-gpu-vast.md) also covers renting and releasing a
-GPU; that provider workflow has not been verified on a rented host.
+Fine-tuning needs CUDA; follow the [CSV training guide](finetune_csv/README.md).
+If you manage the rental yourself, the [Vast.ai guide](docs/cloud-gpu-vast.md)
+covers starting and releasing an instance separately from running Kronos.
 
 Inference runs on CPU, CUDA or Apple MPS. `from_pretrained` downloads weights
 from Hugging Face when they are not cached. For offline use, local folders and

@@ -55,6 +55,7 @@ Repository = "https://github.com/itskaism/kronos-next"
 Issues = "https://github.com/itskaism/kronos-next/issues"
 
 [project.scripts]
+kronos-forecast = "kronos_next.forecast_cli:main"
 kronos-research = "kronos_ops.experiment_matrix:main"
 kronos-dukascopy = "kronos_ops.dukascopy:main"
 

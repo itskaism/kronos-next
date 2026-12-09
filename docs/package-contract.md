@@ -34,6 +34,9 @@ The wheel exposes the console scripts declared in `pyproject.toml`. Its
 supported interpreter range is Python 3.11 through 3.13 (`>=3.11,<3.14`). CI
 builds, exact-lock installs, imports, and invokes every console script with
 `--help` from outside the source checkout on each supported interpreter.
+`kronos-forecast` runs the released small model on a visible NVIDIA GPU and
+writes CSV to stdout; status and device information go to stderr. See the
+[GPU quick start](../README.md#run-a-forecast-on-a-cloud-gpu).
 
 Core installation no longer requires Matplotlib or Pillow. Plotting examples
 and source-only Qlib visualizations use the explicit `plotting` extra:

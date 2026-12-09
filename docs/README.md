@@ -18,6 +18,8 @@ forecast.
 - [Package contract](package-contract.md): what the built wheel contains.
 - [Web UI](../webui/README.md): the local browser interface.
 
+For a first forecast in a running GPU session, use the [one-command GPU quick start](../README.md#run-a-forecast-on-a-cloud-gpu).
+
 ## Fine-tuning
 
 - [CSV fine-tuning](../finetune_csv/README.md) for your own bars, with exact
