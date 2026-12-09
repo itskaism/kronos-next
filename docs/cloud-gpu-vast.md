@@ -216,11 +216,25 @@ out the reviewed PR commit and use both `--devices cpu,cuda --require-cuda`
 for its golden generator and `KRONOS_REQUIRE_CUDA=1` for its native parity tests.
 Those flags belong to that revision; do not assume older main has them.
 
-For [issue #5](https://github.com/itskaism/kronos-next/issues/5), follow the
-training recipe on two real GPUs and compare the same workload with and
-without the `no_sync` optimization. Record GPU models, batch/accumulation,
-precision, warmups, repeated timings and numerical agreement. Passing the CPU
-DDP tests or this per-device preflight does not satisfy that issue.
+For [issue #5](https://github.com/itskaism/kronos-next/issues/5), use a host
+already approved for two physical GPUs on the same node. A one-GPU rental does
+not qualify. From the project root, with the pinned base tokenizer cached:
+
+```bash
+set -euo pipefail
+TOKENIZER_DIR=$(.venv/bin/python -c 'from huggingface_hub import snapshot_download; print(snapshot_download("NeoQuasar/Kronos-Tokenizer-base", revision="0e0117387f39004a9016484a186a908917e22426", local_files_only=True))')
+HF_HUB_OFFLINE=1 .venv/bin/python -m torch.distributed.run --standalone \
+  --nproc-per-node=2 -m scripts.bench_ddp_accumulation --tokenizer-dir "$TOKENIZER_DIR"
+```
+
+The benchmark verifies the tokenizer hashes and distinct full GPU identities.
+Both ranks compare gradients, parameters after one optimizer update, and
+gradient bucket reductions before timing. Four uninstrumented FP32 trials
+alternate in balanced order (always sync, defer, defer, always sync); each
+records elapsed seconds per optimizer step on the slower rank after warmup.
+Record the source SHA and full JSON. The timings exclude loading and cover a
+fixed synthetic batch, not an epoch of real market data. CPU/Gloo checks and
+the one-GPU refusal do not establish a two-GPU result.
 
 ## 6. Export results and finish the rental
 

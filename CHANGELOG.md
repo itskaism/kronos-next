@@ -34,6 +34,7 @@ repository.
 - Share training DataLoader and sampler construction between the CSV and Qlib pipelines while preserving batch, seed and validation ownership rules.
 
 - Reuse RNG initialization and duration formatting across training pipelines while retaining each pipeline's rank-seeding policy.
+- A manual two-GPU benchmark compares tokenizer gradient accumulation with and without deferred synchronization, checking gradients and counting reductions before timing.
 
 - Support Python 3.13 with a separately pinned NumPy/pandas pair; retain the 3.11/3.12 numerical stack and audit/test bounded ancillary dependency minimums alongside the exact lock.
 - Export and consume local model/tokenizer state and configuration pairing declarations, including merged LoRA exports, without changing training resume identities.
