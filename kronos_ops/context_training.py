@@ -5,6 +5,7 @@ import numpy as np
 import torch
 
 from .context_fusion import MAX_CONTEXT_VALUES, MultiContextForecaster, pinball_loss
+from .representation_views import MODES, quantization_diagnostics, representation_views
 
 
 def context_cohort(instrument, domain, origin, label_end, label_ready, *,
@@ -120,7 +121,7 @@ def _scale_context(values, observed, train):
 
 def run_context_return_pilot(data, *, train_end, test_end, score_as_of, quotas,
                              holdout_domains=(), holdout_instruments=(), seed=651,
-                             steps=100, device="cpu"):
+                             steps=100, device="cpu", representation_ablation=False):
     """Train separate return-quantile arms on the same cross-market draws.
 
     Prepared rows must be joined at their decision clocks; observed numeric
@@ -128,6 +129,8 @@ def run_context_return_pilot(data, *, train_end, test_end, score_as_of, quotas,
     historical news vintages or authenticate data rights. Only pinball loss
     is trained: variance and event heads are unused, not implicitly targets.
     """
+    if type(representation_ablation) is not bool:
+        raise ValueError("representation_ablation must be boolean")
     if type(steps) is not int or not 1 <= steps <= 2000:
         raise ValueError("invalid fixed update budget")
     if device not in ("cpu", "cuda") or (device == "cuda" and not torch.cuda.is_available()):
@@ -178,11 +181,21 @@ def run_context_return_pilot(data, *, train_end, test_end, score_as_of, quotas,
     draws = np.concatenate(schedule)
     ids = tensor(p["domain_ids"], torch.long)
     params = {}
-    for name, fusion, adapted in (("primary", "primary", False), ("mean", "mean", False),
-                                  ("attention", "attention", False), ("domain_adapted", "attention", True)):
+    arms = [(name, fusion, adapted, None) for name, fusion, adapted in
+            (("primary", "primary", False), ("mean", "mean", False),
+             ("attention", "attention", False), ("domain_adapted", "attention", True))]
+    if representation_ablation:
+        arms.extend((f"representation_{mode}", "attention", False, mode) for mode in MODES)
+        # Validate the full transformed context budget before training any arm.
+        representation_views(x, mask, mode="continuous")
+    for name, fusion, adapted, mode in arms:
+        features, observed = xv, mv
+        if mode is not None:
+            values, seen = representation_views(x, mask, mode=mode)
+            features, observed = tensor(values, torch.float32), tensor(seen, torch.bool)
         with torch.random.fork_rng(devices=[]):
             torch.random.default_generator.manual_seed(seed)
-            model = MultiContextForecaster(*x.shape[1:], h, patch=2, width=16, heads=2, layers=1,
+            model = MultiContextForecaster(*features.shape[1:], h, patch=2, width=16, heads=2, layers=1,
                                            domains=len(p["domain_mapping"]) if adapted else 0,
                                            aux_channels=0 if aux is None else aux.shape[1], fusion=fusion).to(device)
         model_ids = ids if adapted else torch.full_like(ids, -1)
@@ -190,7 +203,7 @@ def run_context_return_pilot(data, *, train_end, test_end, score_as_of, quotas,
         opt = torch.optim.AdamW(model.parameters(), lr=.001)
         def predict(ix):
             kw = {} if av is None else {"auxiliary": av[ix], "auxiliary_observed": am[ix]}
-            return model.forecast_returns(xv[ix], mv[ix], model_ids[ix], **kw)
+            return model.forecast_returns(features[ix], observed[ix], model_ids[ix], **kw)
         for batch in schedule:
             ix = tensor(batch, torch.long)
             opt.zero_grad(set_to_none=True)
@@ -212,7 +225,7 @@ def run_context_return_pilot(data, *, train_end, test_end, score_as_of, quotas,
         reports[name] = {"quantiles": forecast.tolist(), "pinball_by_origin": loss.tolist(), "mean_by_domain": per_domain}
     def keys(indices):
         return [[data["instrument"][i], int(data["origin"][i])] for i in indices]
-    return {"schema_version": 1, "provenance": data["provenance"], "levels": list(levels),
+    report = {"schema_version": 1, "provenance": data["provenance"], "levels": list(levels),
             "cutoffs": [train_end, test_end, score_as_of], "seed": seed, "steps_per_arm": steps,
             "model_parameters": params, "domain_mapping": p["domain_mapping"], "eligible_counts": p["eligible_counts"],
             "sampled_counts": p["sampled_counts"], "train_keys": keys(train), "test_keys": keys(test),
@@ -225,3 +238,7 @@ def run_context_return_pilot(data, *, train_end, test_end, score_as_of, quotas,
             "target_scaling": {"mean": mean.tolist(), "std": std.tolist()},
             "runtime": {"torch": str(torch.__version__), "numpy": np.__version__, "device": device},
             "scores": reports, "selection_claim": False, "promotion_authorized": False}
+    if representation_ablation:
+        report["representation_diagnostics"] = {"train": quantization_diagnostics(x[train], mask[train]),
+                                                "test": quantization_diagnostics(x[test], mask[test])}
+    return report

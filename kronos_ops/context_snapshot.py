@@ -112,8 +112,10 @@ def decode_context_protocol(raw, *, expected_sha256):
     obj, digest = _decode(raw, expected_sha256, PROTOCOL_LIMIT)
     required = {"train_end", "test_end", "score_as_of", "quotas", "holdout_domains", "holdout_instruments",
                 "seed", "steps", "device"}
-    if set(obj) != required or obj["device"] not in ("cpu", "cuda"):
-        raise ValueError("protocol must specify every runner argument")
+    if set(obj) not in (required, required | {"representation_ablation"}) or obj["device"] not in ("cpu", "cuda"):
+        raise ValueError("protocol must specify every required runner argument")
+    if "representation_ablation" in obj and type(obj["representation_ablation"]) is not bool:
+        raise ValueError("representation_ablation must be boolean")
     for key in ("holdout_domains", "holdout_instruments"):
         obj[key] = tuple(_names(obj[key], unique=True))
     if any(type(obj[key]) is not int for key in ("train_end", "test_end", "score_as_of", "seed", "steps")):

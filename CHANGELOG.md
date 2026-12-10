@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Optional matched continuous/scalar-quantized/hybrid research ablation and per-channel representation diagnostics.
+
 - Experimental byte-pinned local snapshot and protocol CLI for the cross-market return research pilot.
 
 - Experimental chronological direct-quantile interval expansion, empirical interval scoring and explicit research fallback/abstention.
