@@ -26,6 +26,7 @@ def main(argv=None):
 
     data, receipt = decode_context_snapshot(read(args.snapshot, SNAPSHOT_LIMIT), expected_sha256=args.snapshot_sha256)
     protocol, digest = decode_context_protocol(read(args.protocol, PROTOCOL_LIMIT), expected_sha256=args.protocol_sha256)
+    data["protocol_sha256"] = digest
     result = run_context_return_pilot(data, **protocol)
     result["input_receipt"] = receipt
     result["protocol_sha256"] = digest

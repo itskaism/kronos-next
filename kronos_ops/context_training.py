@@ -228,6 +228,7 @@ def run_context_return_pilot(data, *, train_end, test_end, score_as_of, quotas,
             checkpoint = pack_research_weights(model, model_spec={
                 "family": "multi_context_return_pilot_v1", "arm": name, "constructor": constructor,
                 "representation": mode, "quantile_levels": list(levels),
+                **{key: data[key] for key in ("feature_schema", "protocol_sha256") if key in data},
                 "domain_mapping": p["domain_mapping"] if adapted else {},
                 "feature_scaling": scaling, "auxiliary_scaling": aux_scaling,
                 "target_scaling": {"mean": mean.tolist(), "std": std.tolist()},
