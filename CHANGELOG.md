@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Experimental deterministic observed-text baseline with version-bound text hashes and availability masks.
+
 - Experimental shrunk residual-correlation joint return scenarios and empirical energy/variogram scores.
 
 - Experimental fixed-budget cross-market return-quantile ablation with unique cohort quotas, explicit epoch draws and held-out domain evaluation.
