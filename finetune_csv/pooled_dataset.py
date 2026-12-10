@@ -6,17 +6,27 @@ import copy
 from itertools import accumulate
 from pathlib import Path
 
+import pandas as pd
 from torch.utils.data import Dataset
 
 from finetune.utils.exact_resume import json_digest
 from .preprocessing import validate_data_contract
 
 
-def validate_sources(sources):
-    """Require one declared file per instrument and compatible channel/clock semantics."""
+INTERVAL_QUOTAS = "windows_per_instrument_interval"
+
+
+def _joint(policy):
+    return isinstance(policy, dict) and INTERVAL_QUOTAS in policy
+
+
+def validate_sources(sources, *, policy=None):
+    """Require distinct source strata with compatible clocks and feature presence."""
     if not isinstance(sources, list) or len(sources) < 2:
         raise ValueError("data.sources must list at least two instrument files")
     paths, instruments, signatures = set(), set(), set()
+    joint = _joint(policy)
+    declarations = {}
     for source in sources:
         if not isinstance(source, dict) or set(source) != {"data_path", "contract"}:
             raise ValueError("Each data.sources entry requires exactly data_path and contract")
@@ -28,10 +38,19 @@ def validate_sources(sources):
         paths.add(path)
         contract = source["contract"]
         validate_data_contract(contract)
-        if contract["instrument"] in instruments:
-            raise ValueError("Pooled sources require one file per distinct instrument")
-        instruments.add(contract["instrument"])
-        signatures.add((contract["timezone"], contract["bar_interval"],
+        symbol, interval = contract["instrument"], contract["bar_interval"]
+        key = symbol
+        if joint:
+            key = (symbol, interval if interval == "calendar_month" else pd.Timedelta(interval))
+            identity = {k: v for k, v in contract.items() if k not in
+                        ("bar_interval", "bar_timestamp", "expected_sha256", "available_at_col", "as_of")}
+            if declarations.setdefault(symbol, identity) != identity:
+                raise ValueError(f"{symbol}: intervals disagree on instrument or feed semantics")
+        if key in instruments:
+            raise ValueError("Pooled sources require distinct instrument/interval strata" if joint else
+                             "Pooled sources require one file per distinct instrument")
+        instruments.add(key)
+        signatures.add((contract["timezone"], None if joint else interval,
                         contract["volume"] == "absent", contract["amount"] == "absent"))
     if len(signatures) != 1:
         raise ValueError("Pooled sources require the same timezone, bar interval and absent channels")
@@ -39,12 +58,25 @@ def validate_sources(sources):
 
 
 def validate_pool_sampling(policy, sources):
-    if not isinstance(policy, dict) or set(policy) != {"windows_per_instrument", "max_replays_per_window"}:
-        raise ValueError("pool_sampling requires windows_per_instrument and max_replays_per_window")
-    quotas, cap = policy["windows_per_instrument"], policy["max_replays_per_window"]
-    symbols = {s["contract"]["instrument"] for s in sources}
-    if not isinstance(quotas, dict) or set(quotas) != symbols or any(type(q) is not int or q <= 0 for q in quotas.values()):
-        raise ValueError("windows_per_instrument requires a positive integer for every pooled instrument")
+    field = INTERVAL_QUOTAS if _joint(policy) else "windows_per_instrument"
+    if not isinstance(policy, dict) or set(policy) != {field, "max_replays_per_window"}:
+        raise ValueError("pool_sampling requires one quota map and max_replays_per_window")
+    quotas, cap = policy[field], policy["max_replays_per_window"]
+    strata = {}
+    for s in sources:
+        c = s["contract"]
+        strata.setdefault(c["instrument"], set()).add(c["bar_interval"])
+    if not isinstance(quotas, dict) or set(quotas) != set(strata):
+        raise ValueError(f"{field} must name every pooled instrument exactly")
+    for symbol, intervals in strata.items():
+        values = [quotas[symbol]]
+        if field == INTERVAL_QUOTAS:
+            cell = quotas[symbol]
+            if not isinstance(cell, dict) or set(cell) != intervals:
+                raise ValueError(f"{symbol}: quota map must cover exactly its declared intervals")
+            values = cell.values()
+        if any(type(q) is not int or q <= 0 for q in values):
+            raise ValueError(f"{field} requires positive integer quotas")
     if type(cap) is not int or not 1 <= cap <= 4:
         raise ValueError("max_replays_per_window must be 1..4, including the first draw")
     return copy.deepcopy(policy)
@@ -71,7 +103,10 @@ class PooledKlineDataset(Dataset):
         # Local import avoids a cycle with the public CSV trainer's dataset class.
         from .finetune_base_model import CustomKlineDataset
 
-        self.sources = validate_sources(sources)
+        joint = _joint(pool_sampling)
+        self.sources = validate_sources(sources, policy=pool_sampling)
+        if joint and window_options.get("split_mode") != "time":
+            raise ValueError("joint interval quotas require explicit shared time cutoffs")
         window = window_options.get("lookback_window", 90) + window_options.get("predict_window", 10) + 1
         if type(max_context) is not int or max_context < window:
             raise ValueError("lookback_window + predict_window + 1 must be <= max_context")
@@ -85,12 +120,18 @@ class PooledKlineDataset(Dataset):
                 self.sampling_report = {}
                 for i, s in enumerate(self.sources):
                     symbol = s["contract"]["instrument"]
-                    draws = policy["windows_per_instrument"][symbol]
+                    interval = s["contract"]["bar_interval"]
+                    if joint:
+                        draws = policy[INTERVAL_QUOTAS][symbol][interval]
+                        report, key = self.sampling_report.setdefault(symbol, {}), interval
+                    else:
+                        draws = policy["windows_per_instrument"][symbol]
+                        report, key = self.sampling_report, symbol
                     available = counts[i]
                     if draws > available * policy["max_replays_per_window"]:
                         raise ValueError(f"{symbol}: quota exceeds the permitted replay limit")
-                    self.sampling_report[symbol] = {"available": available, "draws": draws,
-                                                    "unique": min(available, draws), "replays": max(0, draws - available)}
+                    report[key] = {"available": available, "draws": draws,
+                                   "unique": min(available, draws), "replays": max(0, draws - available)}
                     counts[i] = draws
         self.cumulative_sizes = tuple(accumulate(counts))
         self.source_files = tuple((dataset.data_path, dataset.source_digest) for dataset in self.datasets)

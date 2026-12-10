@@ -161,7 +161,7 @@ class CustomFinetuneConfig:
             from finetune_csv.pooled_dataset import validate_sources
             if self.data_path is not None or self.data_contract is not None:
                 raise ValueError("Use data.sources or data_path/contract, not both")
-            self.data_sources = validate_sources(data_config['sources'])
+            self.data_sources = validate_sources(data_config['sources'], policy=data_config.get('pool_sampling'))
         if 'pool_sampling' in data_config:
             from finetune_csv.pooled_dataset import validate_pool_sampling
             if not hasattr(self, 'data_sources'):
