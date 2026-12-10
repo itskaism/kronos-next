@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Experimental byte-pinned local snapshot and protocol CLI for the cross-market return research pilot.
+
 - Experimental chronological direct-quantile interval expansion, empirical interval scoring and explicit research fallback/abstention.
 
 - Experimental deterministic observed-text baseline with version-bound text hashes and availability masks.

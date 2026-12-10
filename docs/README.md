@@ -44,6 +44,8 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [Byte-pinned context inputs](research/v2-context-snapshot.md): bounded local snapshots and exact-byte protocol binding.
+
 - [Direct interval reliability](research/v2-interval-reliability.md): separate chronological calibration, interval scores and research fallback.
 
 - [Observed text baseline](research/v2-observed-text.md): deterministic text features with exact version and availability binding.
