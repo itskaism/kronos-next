@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Optional predeclared neural research-arm weight retention with safetensors, exact identity and strict restore.
+
 - Experimental causal two-state volatility regime baseline fitted on delivered training observations.
 
 - Experimental corpus shard manifests with exact-byte verification, layer lineage and explicit availability declarations.

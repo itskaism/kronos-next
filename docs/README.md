@@ -44,6 +44,8 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [Retained research candidate](research/v2-retained-weights.md): opt-in fixed-arm weight export and strict restoration.
+
 - [Causal volatility regime](research/v2-regime-filter.md): train-only two-state baseline and forward filtering.
 
 - [Corpus shard lineage](research/v2-corpus-lineage.md): byte identities and declared bronze/silver/gold lineage.

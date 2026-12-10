@@ -6,6 +6,8 @@ import torch
 
 from .context_fusion import MAX_CONTEXT_VALUES, MultiContextForecaster, pinball_loss
 from .representation_views import MODES, quantization_diagnostics, representation_views
+from .research_weights import pack_research_weights
+from .config_hash import hash_mapping
 
 
 def context_cohort(instrument, domain, origin, label_end, label_ready, *,
@@ -121,7 +123,7 @@ def _scale_context(values, observed, train):
 
 def run_context_return_pilot(data, *, train_end, test_end, score_as_of, quotas,
                              holdout_domains=(), holdout_instruments=(), seed=651,
-                             steps=100, device="cpu", representation_ablation=False):
+                             steps=100, device="cpu", representation_ablation=False, retain_arm=None):
     """Train separate return-quantile arms on the same cross-market draws.
 
     Prepared rows must be joined at their decision clocks; observed numeric
@@ -131,6 +133,8 @@ def run_context_return_pilot(data, *, train_end, test_end, score_as_of, quotas,
     """
     if type(representation_ablation) is not bool:
         raise ValueError("representation_ablation must be boolean")
+    if retain_arm is not None and (not isinstance(retain_arm, str) or not retain_arm):
+        raise ValueError("retain_arm must name a predeclared neural arm")
     if type(steps) is not int or not 1 <= steps <= 2000:
         raise ValueError("invalid fixed update budget")
     if device not in ("cpu", "cuda") or (device == "cuda" and not torch.cuda.is_available()):
@@ -188,6 +192,11 @@ def run_context_return_pilot(data, *, train_end, test_end, score_as_of, quotas,
         arms.extend((f"representation_{mode}", "attention", False, mode) for mode in MODES)
         # Validate the full transformed context budget before training any arm.
         representation_views(x, mask, mode="continuous")
+    if retain_arm is not None and retain_arm not in {name for name, _, _, _ in arms}:
+        raise ValueError("retain_arm must name a predeclared neural arm")
+    checkpoint = None
+    def keys(indices):
+        return [[data["instrument"][i], int(data["origin"][i])] for i in indices]
     for name, fusion, adapted, mode in arms:
         features, observed = xv, mv
         if mode is not None:
@@ -210,6 +219,22 @@ def run_context_return_pilot(data, *, train_end, test_end, score_as_of, quotas,
             pinball_loss(y[ix], predict(ix), levels).backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
             opt.step()
+        if name == retain_arm:
+            constructor = {"streams": int(features.shape[1]), "history": int(features.shape[2]),
+                           "channels": int(features.shape[3]), "horizons": int(h),
+                           "patch": 2, "width": 16, "heads": 2, "layers": 1, "adapter_rank": 4,
+                           "domains": len(p["domain_mapping"]) if adapted else 0,
+                           "aux_channels": 0 if aux is None else int(aux.shape[1]), "fusion": fusion}
+            checkpoint = pack_research_weights(model, model_spec={
+                "family": "multi_context_return_pilot_v1", "arm": name, "constructor": constructor,
+                "representation": mode, "quantile_levels": list(levels),
+                "domain_mapping": p["domain_mapping"] if adapted else {},
+                "feature_scaling": scaling, "auxiliary_scaling": aux_scaling,
+                "target_scaling": {"mean": mean.tolist(), "std": std.tolist()},
+                "provenance": data["provenance"], "train_cutoff": train_end, "seed": seed, "steps": steps,
+                "training_plan_sha256": hash_mapping({"train_keys": keys(train),
+                                                       "update_schedule": [keys(batch) for batch in schedule]}),
+            })
         model.eval()
         with torch.no_grad():
             scaled = torch.cat([predict(tensor(test[i:i+32], torch.long)) for i in range(0, len(test), 32)]).cpu().numpy()
@@ -223,8 +248,6 @@ def run_context_return_pilot(data, *, train_end, test_end, score_as_of, quotas,
         per_domain = {kind: loss[np.array(data["domain"])[test] == kind].mean(axis=0).tolist()
                       for kind in sorted({data["domain"][i] for i in test})}
         reports[name] = {"quantiles": forecast.tolist(), "pinball_by_origin": loss.tolist(), "mean_by_domain": per_domain}
-    def keys(indices):
-        return [[data["instrument"][i], int(data["origin"][i])] for i in indices]
     report = {"schema_version": 1, "provenance": data["provenance"], "levels": list(levels),
             "cutoffs": [train_end, test_end, score_as_of], "seed": seed, "steps_per_arm": steps,
             "model_parameters": params, "domain_mapping": p["domain_mapping"], "eligible_counts": p["eligible_counts"],
@@ -241,4 +264,6 @@ def run_context_return_pilot(data, *, train_end, test_end, score_as_of, quotas,
     if representation_ablation:
         report["representation_diagnostics"] = {"train": quantization_diagnostics(x[train], mask[train]),
                                                 "test": quantization_diagnostics(x[test], mask[test])}
+    if retain_arm is not None:
+        report["research_checkpoint"] = checkpoint
     return report
