@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Experimental corpus shard manifests with exact-byte verification, layer lineage and explicit availability declarations.
+
 - Optional matched continuous/scalar-quantized/hybrid research ablation and per-channel representation diagnostics.
 
 - Experimental byte-pinned local snapshot and protocol CLI for the cross-market return research pilot.
