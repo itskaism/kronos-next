@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Experimental chronological direct-quantile interval expansion, empirical interval scoring and explicit research fallback/abstention.
+
 - Experimental deterministic observed-text baseline with version-bound text hashes and availability masks.
 
 - Experimental shrunk residual-correlation joint return scenarios and empirical energy/variogram scores.

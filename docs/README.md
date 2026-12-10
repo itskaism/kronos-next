@@ -44,6 +44,8 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [Direct interval reliability](research/v2-interval-reliability.md): separate chronological calibration, interval scores and research fallback.
+
 - [Observed text baseline](research/v2-observed-text.md): deterministic text features with exact version and availability binding.
 
 - [Joint return scenario baseline](research/v2-joint-scenarios.md): past-issued residual correlation and multivariate empirical scores.
