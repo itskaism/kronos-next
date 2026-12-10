@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Experimental causal two-state volatility regime baseline fitted on delivered training observations.
+
 - Experimental corpus shard manifests with exact-byte verification, layer lineage and explicit availability declarations.
 
 - Optional matched continuous/scalar-quantized/hybrid research ablation and per-channel representation diagnostics.

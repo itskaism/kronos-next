@@ -44,6 +44,8 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [Causal volatility regime](research/v2-regime-filter.md): train-only two-state baseline and forward filtering.
+
 - [Corpus shard lineage](research/v2-corpus-lineage.md): byte identities and declared bronze/silver/gold lineage.
 
 - [Matched representation ablation](research/v2-representation-ablation.md): three equal-capacity continuous/scalar/hybrid inputs.
