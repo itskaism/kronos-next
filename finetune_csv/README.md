@@ -402,3 +402,21 @@ quotas and totals not divisible by batch size times world size rather than
 dropping a tail. `train_dataset.sampling_report` gives available, unique and
 repeated windows by instrument. Validation still uses all its original windows;
 changing a training quota or replay cap invalidates exact resume.
+
+To budget the same instrument at several bar intervals, declare a separate
+file and contract for each pair. Replace `windows_per_instrument` with:
+
+```yaml
+pool_sampling:
+  windows_per_instrument_interval:
+    EURUSD: {5min: 64, 1h: 32}
+    BTCUSDT: {5min: 64, 1h: 32}
+  max_replays_per_window: 1
+```
+
+Both trainers use the same explicit time cutoffs across all files. An open-labelled
+bar belongs to a split only once it closes. A declared delivery later than close
+is rejected, not treated as known at close. Without a delivery column the split
+uses the declared close time; it is not evidence of vendor arrival. `sampling_report`
+is keyed by instrument then interval in this mode. Windows stay within one file;
+this does not add timeframe embeddings, fuse streams, or establish model skill.

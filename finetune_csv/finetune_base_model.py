@@ -91,6 +91,12 @@ class CustomKlineDataset(Dataset):
         self.observed_feature_indices = [i for i, name in enumerate(self.feature_list) if name not in self.absent_features]
         
         self.timestamps = df['timestamps'].copy()
+        contract = self.data_contract or {}
+        if col := contract.get("available_at_col"):
+            from kronos_ops.data_contract import parse_research_timestamps
+            delivered = parse_research_timestamps(df[col], source_timezone=contract["timezone"])
+            if not (delivered == self._bar_closes()).all():
+                raise ValueError("CSV training windows require delivery at bar close; delayed observations need as-of windows")
         
         df['minute'] = df['timestamps'].dt.minute
         df['hour'] = df['timestamps'].dt.hour
@@ -102,6 +108,12 @@ class CustomKlineDataset(Dataset):
         
         print(f"Original data time range: {self.timestamps.min()} to {self.timestamps.max()}")
         print(f"Original data total length: {len(df)} records")
+
+    def _bar_closes(self):
+        contract = self.data_contract or {}
+        if contract.get("bar_timestamp") == "open":
+            return self.timestamps + pd.Timedelta(contract["bar_interval"])
+        return self.timestamps
     
     def _split_data_by_time(self):
         if self.split_mode == 'time':
@@ -149,6 +161,8 @@ class CustomKlineDataset(Dataset):
         if self.train_end_time is None or self.val_end_time is None:
             raise ValueError("time split mode requires train_end_time and val_end_time")
 
+        closes = self._bar_closes()
+
         def boundary(value):
             stamp = pd.Timestamp(value)
             timezone = self.timestamps.dt.tz
@@ -170,13 +184,13 @@ class CustomKlineDataset(Dataset):
             raise ValueError("val_end_time must be before test_end_time")
 
         if self.data_type == 'train':
-            mask = self.timestamps <= train_end
+            mask = closes <= train_end
         elif self.data_type == 'val':
-            mask = (self.timestamps > train_end) & (self.timestamps <= val_end)
+            mask = (closes > train_end) & (closes <= val_end)
         elif self.data_type == 'test':
-            mask = self.timestamps > val_end
+            mask = closes > val_end
             if test_end is not None:
-                mask = mask & (self.timestamps <= test_end)
+                mask = mask & (closes <= test_end)
         else:
             raise ValueError("data_type must be one of 'train', 'val', or 'test'")
 

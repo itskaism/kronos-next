@@ -177,3 +177,63 @@ def test_configured_trainer_observes_pool_budget(tmp_path, sources, stage):
     train, valid, *_ = trainer.create_dataloaders(cfg)
     assert sum(len(x) for x, _, _ in train) == 6
     assert valid.dataset.sampling_report is None
+
+
+@pytest.mark.parametrize("stage", ["predictor", "tokenizer"])
+def test_joint_interval_quotas_reach_real_rank_batches(tmp_path, sources, stage):
+    from collections import Counter
+    from finetune.utils.training_utils import training_data_loaders
+    from finetune_csv import finetune_base_model, finetune_tokenizer
+
+    all_sources = list(sources)
+    quotas = {}
+    for src in sources:
+        sym = src["contract"]["instrument"]
+        df = pd.read_csv(src["data_path"]).iloc[::2].copy()
+        path = tmp_path / f"{sym}-10.csv"
+        df.to_csv(path, index=False)
+        all_sources.append({"data_path": str(path), "contract": dict(src["contract"], bar_interval="10min")})
+        quotas[sym] = {"5min": 4, "10min": 2}
+    policy = {"windows_per_instrument_interval": quotas, "max_replays_per_window": 1}
+    cfg = CustomFinetuneConfig(str(config_file(tmp_path, all_sources, pool_sampling=policy)))
+    trainer = finetune_base_model if stage == "predictor" else finetune_tokenizer
+    _, _, train, val, *_ = trainer.create_dataloaders(cfg)
+    def key(x, t):
+        return x.numpy().tobytes(), t.numpy().tobytes()
+    owners = {}
+    for src, child in zip(all_sources, train.datasets):
+        c = src["contract"]
+        for j in range(len(child)):
+            owners[key(*child.window_at(j)[:2])] = (c["instrument"], c["bar_interval"])
+    counts = Counter()
+    for rank in range(2):
+        loader, *_ = training_data_loaders(train, val, batch_size=2, world_size=2, rank=rank, seed=17, num_workers=0)
+        for xs, ts, _ in loader:
+            counts.update(owners[key(x,t)] for x,t in zip(xs,ts))
+    assert counts == {(s,k):v for s, group in quotas.items() for k,v in group.items()}
+    assert all(cell["replays"] == 0 for group in train.sampling_report.values() for cell in group.values())
+    assert val.sampling_report is None and len(val) == sum(map(len,val.datasets))
+    alias = copy.deepcopy(all_sources)
+    alias[-1]["contract"]["bar_interval"] = "300s"
+    with pytest.raises(ValueError, match="distinct instrument/interval"):
+        validate_sources(alias, policy=policy)
+    broken = copy.deepcopy(policy)
+    del broken["windows_per_instrument_interval"][sym]["10min"]
+    with pytest.raises(ValueError, match="exactly its declared intervals"):
+        CustomFinetuneConfig(str(config_file(tmp_path, all_sources, pool_sampling=broken)))
+
+
+def test_open_label_crossing_cutoff_and_delayed_bar_cannot_enter_train(sources):
+    source = sources[0]; path=Path(source["data_path"])
+    c = dict(source["contract"], bar_timestamp="open", available_at_col="delivery")
+    frame = pd.read_csv(path)
+    frame["delivery"] = pd.to_datetime(frame["timestamps"]) + pd.Timedelta(minutes=5)
+    frame.to_csv(path,index=False)
+    opts = dict(data_type="train", split_mode="time", train_end_time="2024-01-01T01:25Z",
+                val_end_time="2024-01-01T02:25Z", **OPTIONS)
+    child=CustomKlineDataset(path, data_contract=c, **opts)
+    assert child.timestamps.max() == pd.Timestamp("2024-01-01T01:20Z")
+    frame.loc[0,"delivery"] += pd.Timedelta(minutes=1)
+    frame.to_csv(path,index=False)
+    with pytest.raises(ValueError,match="delayed observations"):
+        CustomKlineDataset(path, data_contract=c, **opts)
