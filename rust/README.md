@@ -71,11 +71,11 @@ statistics. These methods do not average paths or change CLI/JSON output.
 | Python feature | State in Rust |
 |---|---|
 | Several series per request (`forecast_batch`, `predict_batch`) | `forecast-json` executes independent series sequentially with one model load. |
-| Timeframe-conditioned checkpoints (`timeframes` in `config.json`) | Supported through explicit `--timeframe` (`forecast`, `bench`) / `InferenceOptions`; `forecast-json` refuses them. Numerical fixtures are synthetic, not evidence of forecast quality. |
-| `torch.multinomial` with a seeded torch generator | Replaced by an inverse-CDF draw fed by SplitMix64 uniforms. The same seed gives other paths than Python; the distribution is the same (see Parity). |
-| `ForecastResult` | Paths, mean, empirical quantiles and the three per-path risk summaries are available. Python metadata, provenance hashes and the full result interchange format are not ported. |
+| Timeframe-conditioned checkpoints (`timeframes` in `config.json`) | Explicit `--timeframe` for `forecast` and `bench`, `InferenceOptions` in Rust, or per-series `timeframe` in JSON. Numerical fixtures are not evidence of trained quality. |
+| Token draws | SplitMix64 inverse-CDF by default; `torch_multinomial` explicitly uses the libtorch device generator for PyTorch-compatible draws. |
+| `ForecastResult` | The resident binding can emit canonical per-series results with opt-in hashes of the loaded bytes and consumed input. These are not PyTorch state-dict hashes. |
 | Distribution evaluation | `ForecastOutput::score_channel` takes already aligned observations and returns per-step finite-ensemble CRPS, central interval score, inclusion and width. Callers must check timestamp identities; the method does not issue a pairing receipt. |
-| Chunked path generation | `Engine::visit_chunks` streams independently seeded path groups under the engine workspace limits. `forecast-json` collects them only when `chunk_size` is supplied. Group sizes and seed derivation match Python; the stochastic token generator differs. |
+| Chunked path generation | `Engine::visit_chunks` streams path groups under the workspace limits. Group sizes and seed derivation match Python; the generator is selected independently. |
 | ONNX backend | Not ported; this engine runs libtorch only. |
 | pandas inputs with timezones | The engine takes wall-clock seconds. The CLI accepts consistently naive or UTC whole-second timestamps; other offsets and mixed clocks are rejected. |
 | Python bindings | `NativeForecastEngine` loads a resident Rust engine in the Python process. The subprocess client remains available. Neither replaces `KronosPredictor` transparently. |
@@ -418,8 +418,8 @@ values, sampling and workspace limits. Allocation arithmetic cannot wrap.
 The response echoes `schema_version`, `request_id`, `columns` and the ordered
 series' `id` and future `timestamps`, plus `raw_paths`, `repaired_paths` (sample,
 horizon, six channels) and repaired-path `mean` (horizon, six channels). Each series
-uses its own SplitMix64 seed, so series order does not change its paths. This is
-not same-seed equivalence with PyTorch's multinomial generator.
+uses its own seed, so series order does not change its paths. The default
+SplitMix64 draw is not PyTorch's multinomial; select the latter explicitly.
 
 The adapter supports 1–64 series, at most two million retained output cells,
 32 MiB input and 128 MiB serialized output. By default an oversized forecast fails.
@@ -428,9 +428,9 @@ it to fit its workspace. The response adds `chunks` with sample offset, count
 and seed. A single fitting chunk uses the request seed unchanged. Chunking does
 not bypass the aggregate output cap. There are no checkpoint trust receipts.
 
-The JSON schema has no timeframe field. `forecast-json` refuses `--timeframe`
-before reading the request, and a timeframe-conditioned checkpoint fails its first
-series because the engine requires an explicit timeframe; use `forecast` for those.
+For conditioned checkpoints each series must name its exact supported
+`timeframe`; an omitted or unsupported identity fails. An unconditioned model
+rejects a supplied identity. The JSON worker does not infer a timeframe from timestamps.
 
 ## Python process client for offline batches
 
@@ -540,9 +540,17 @@ numerical compatibility on synthetic weights, not evidence of forecast quality.
 Install the matching native wheel and set `KRONOS_WEB_FORECAST_BACKEND=native`
 in the server environment before starting the usual web app. No request can
 select a filesystem path or override the operator's backend. Model loading
-uses the released mini/small/base pair at its pinned Hub revisions and compares
-the decoded bytes against the checked-in config and weights hashes. CPU and
-CUDA device zero are supported. The existing predict, receipt and replay APIs
-remain in use; receipts explicitly identify the native sampler. Local trained
-models and other devices require the default `torch` backend. Native sampling
-does not replay a PyTorch seed; use this mode explicitly, not as a fallback.
+checks the decoded bytes against the manifest for the pinned Hub pair. Completed
+local training jobs also retain their dataset, pairing, lineage and file checks;
+conditioned models require a verified curated timeframe. CPU and CUDA device
+zero are supported. The existing predict, receipt and replay APIs remain in use;
+web receipts identify the default native inverse-CDF sampler.
+
+### Request-local PyTorch multinomial
+
+For the native JSON worker or resident binding, set `series[i].sampling.generator`
+to `"torch_multinomial"` to use libtorch's device-local, privately seeded
+`multinomial` at each S1/S2 draw. Chunks use the same per-chunk seed schedule as
+`forecast_in_chunks`. The default `"native_splitmix64_inverse_cdf"` is unchanged.
+Compare seeds on the same device, libtorch version, weights, settings and sample
+batch shape. This does not imply CPU and CUDA produce identical draws.

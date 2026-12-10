@@ -2,7 +2,7 @@
 
 The subprocess boundary intentionally supports different torch/libtorch builds.
 This is not an in-process native Python binding and includes process/model-load
-cost on every call. It makes no same-seed claim against torch.multinomial.
+cost on every call. Only the explicit torch_multinomial generator uses PyTorch's draw algorithm.
 """
 from __future__ import annotations
 

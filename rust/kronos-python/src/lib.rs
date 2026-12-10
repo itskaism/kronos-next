@@ -52,7 +52,7 @@ impl NativeEngine {
             engine.clip = clip;
             let identity = evidence.then(|| {
                 serde_json::json!({"files":files, "clip":clip, "max_context":max_context,
-                "device":if device==Device::Cpu {"cpu"} else {"cuda"}})
+                "supported_timeframes":engine.model.config.timeframes, "device":if device==Device::Cpu {"cpu"} else {"cuda"}})
                 .to_string()
             });
             Ok(Self(Mutex::new(engine), identity))

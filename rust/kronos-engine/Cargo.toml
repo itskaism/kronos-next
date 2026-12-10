@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-build = "build.rs"
+build = "build_native.rs"
 
 [dependencies]
 tch.workspace = true
@@ -13,3 +13,6 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 safetensors = "0.3.3"
+
+[build-dependencies]
+cc = "1"

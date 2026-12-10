@@ -697,9 +697,9 @@ def load_model():
         backend = os.environ.get('KRONOS_WEB_FORECAST_BACKEND', 'torch')
         if backend not in {'native', 'torch'}:
             return jsonify(error="Invalid forecast backend in the private server configuration"), 503
-        if backend == 'native':
-            if 'training_job_id' in model_config or device not in ('cpu', 'cuda', 'cuda:0'):
-                return jsonify(error="Native web inference supports released models on CPU or CUDA device zero"), 400
+        if backend == 'native' and device not in ('cpu', 'cuda', 'cuda:0'):
+            return jsonify(error="Native web inference supports CPU and CUDA device zero"), 400
+        if backend == 'native' and 'training_job_id' not in model_config:
             from webui.native_forecast import load_registered_native
             new_predictor = load_registered_native(model_config, device)
             new_tokenizer, new_model = None, new_predictor.model
@@ -721,13 +721,21 @@ def load_model():
             new_tokenizer = KronosTokenizer.from_pretrained(
                 tokenizer_id, revision=PINNED_HUB_REVISIONS.get(tokenizer_id), strict=True)
             new_model = Kronos.from_pretrained(model_id, revision=PINNED_HUB_REVISIONS.get(model_id), strict=True)
-        if backend == 'torch':
+        if backend == 'torch' or local_model is not None:
             sources = ((local_model["predictor"], local_model["tokenizer"]) if local_model
                        else (model_config["model_id"], model_config["tokenizer_id"]))
             require_pair(new_model, new_tokenizer, model_source=sources[0], tokenizer_source=sources[1])
-            new_predictor = KronosPredictor(
-                new_model, new_tokenizer, device=device, max_context=model_config["context_length"],
-            )
+            if backend == 'torch':
+                new_predictor = KronosPredictor(
+                    new_model, new_tokenizer, device=device, max_context=model_config["context_length"],
+                )
+            else:
+                from webui.native_forecast import load_trained_native
+                try:
+                    new_predictor = load_trained_native(local_model, model_config, device)
+                except ValueError as exc:
+                    raise TrainingJobError("integrity", "Native checkpoint differs from registered bytes") from exc
+                new_model, new_tokenizer = new_predictor.model, None
         tokenizer, model, predictor = new_tokenizer, new_model, new_predictor
         _loaded_model_identity = local_model["checkpoint_identity"] if local_model else None
         _loaded_model_key = model_key

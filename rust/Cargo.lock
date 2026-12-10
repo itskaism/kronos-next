@@ -142,6 +142,7 @@ dependencies = [
 name = "kronos-engine"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "safetensors",
  "serde",
  "serde_json",

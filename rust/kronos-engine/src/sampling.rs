@@ -86,7 +86,7 @@ pub fn draw(probs: &Tensor, uniforms: &Tensor) -> Tensor {
 /// A forecast takes all of its uniforms up front: one host-to-device copy instead of one per draw,
 /// each of which would make the host wait for the device.
 pub fn uniform_tensor(
-    source: &mut dyn UniformSource,
+    source: &mut (impl UniformSource + ?Sized),
     shape: &[i64],
     device: Device,
 ) -> Result<Tensor> {

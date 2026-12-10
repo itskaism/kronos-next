@@ -8,9 +8,8 @@ use tch::{Device, Kind, Tensor};
 use crate::calendar;
 use crate::error::{request, Result};
 use crate::predictor::{Kronos, KvCache};
-use crate::sampling::{
-    draw, probabilities, to_f32_vec, uniform_tensor, SamplingParams, UniformSource,
-};
+use crate::sampling::{probabilities, to_f32_vec, SamplingParams};
+use crate::token_draws::TokenSource;
 use crate::tokenizer::KronosTokenizer;
 
 /// Feature columns, in model order.
@@ -289,7 +288,7 @@ impl Engine {
         &self,
         series: &Series,
         req: &ForecastRequest,
-        uniforms: &mut dyn UniformSource,
+        uniforms: &mut (impl TokenSource + ?Sized),
     ) -> Result<ForecastOutput> {
         self.forecast_with_options(series, req, uniforms, InferenceOptions::default())
     }
@@ -299,7 +298,7 @@ impl Engine {
         &self,
         series: &Series,
         req: &ForecastRequest,
-        uniforms: &mut dyn UniformSource,
+        uniforms: &mut (impl TokenSource + ?Sized),
         options: InferenceOptions<'_>,
     ) -> Result<ForecastOutput> {
         let timeframe = self.model.timeframe_id(options.timeframe)?;
@@ -357,7 +356,7 @@ impl Engine {
         x_stamp: &Tensor,
         y_stamp: &Tensor,
         req: &ForecastRequest,
-        uniforms: &mut dyn UniformSource,
+        uniforms: &mut (impl TokenSource + ?Sized),
     ) -> Result<Generated> {
         self.generate_with_options(
             x_norm,
@@ -377,7 +376,7 @@ impl Engine {
         x_stamp: &Tensor,
         y_stamp: &Tensor,
         req: &ForecastRequest,
-        uniforms: &mut dyn UniformSource,
+        uniforms: &mut (impl TokenSource + ?Sized),
         options: InferenceOptions<'_>,
     ) -> Result<Generated> {
         let _guard = tch::no_grad_guard();
@@ -443,8 +442,7 @@ impl Engine {
         let stamps = Tensor::cat(&[x_stamp, y_stamp], 1).repeat_interleave_self_int(n, 0, None);
         self.model.check_inputs(&full_pre, &full_post, &stamps)?;
 
-        // Uniforms in the order of the Python loop: per step, one per path for s1, then for s2.
-        let u = uniform_tensor(uniforms, &[horizon, 2, n], device)?;
+        let mut draws = uniforms.prepare(horizon, n, device)?;
         let s1_steps = Tensor::zeros([horizon, n], (Kind::Int64, device));
         let s2_steps = Tensor::zeros([horizon, n], (Kind::Int64, device));
         let mut cache: Option<KvCache> = None;
@@ -489,20 +487,18 @@ impl Engine {
                     None => self.model.decode_s1_last(&ids, &post_ids, &stamp),
                 }
             };
-            let s1 = draw(
-                &probabilities(&logits.select(1, -1), &req.sampling),
-                &u.get(i).get(0),
-            );
+            let s1 = draws.next(&probabilities(&logits.select(1, -1), &req.sampling), i, 0)?;
             let query = s1.unsqueeze(1);
             let logits_post = match (&mut cache, &tables) {
                 (Some(cache), _) => self.model.decode_s2_cached(cache, &query)?,
                 (None, Some(tables)) => self.model.decode_s2_with_tables(&context, &query, tables),
                 (None, None) => self.model.decode_s2(&context, &query),
             };
-            let s2 = draw(
+            let s2 = draws.next(
                 &probabilities(&logits_post.select(1, -1), &req.sampling),
-                &u.get(i).get(1),
-            );
+                i,
+                1,
+            )?;
             full_pre.select(1, end).copy_(&s1);
             full_post.select(1, end).copy_(&s2);
             s1_steps.select(0, i).copy_(&s1);

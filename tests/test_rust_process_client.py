@@ -95,6 +95,50 @@ def native_checkpoints(tmp_path_factory):
     return root / 'model', root / 'tokenizer'
 
 
+@pytest.mark.skipif(not os.environ.get('KRONOS_TEST_NATIVE_MODULE'), reason='requires real native extension')
+def test_resident_torch_multinomial_matches_private_python_generator(native_checkpoints):
+    import numpy as np
+    import pandas as pd
+    import torch
+    from model import Kronos, KronosPredictor, KronosTokenizer
+    from kronos_ops.forecast_chunks import forecast_in_chunks
+    from kronos_ops.native_engine import NativeForecastEngine
+
+    model, tok = map(str, native_checkpoints)
+    device = os.environ.get('KRONOS_TEST_NATIVE_DEVICE', 'cpu')
+    predictor = KronosPredictor(Kronos.from_pretrained(model, strict=True),
+                                KronosTokenizer.from_pretrained(tok, strict=True), device=device, max_context=12)
+    engine = NativeForecastEngine(model, tok, device=device, max_context=12, evidence=True)
+    times = pd.date_range('2024-01-01', periods=15, freq='h', tz='UTC')
+    x = np.arange(10, dtype=np.float32)
+    frame = pd.DataFrame(dict(open=100+x, high=103+x, low=99+x, close=101+x, volume=5+x, amount=(5+x)*(101+x)))
+    state = torch.cuda.get_rng_state if device == 'cuda' else torch.get_rng_state
+    before = state().clone()
+    first = None
+    for cache, size, seed in [(False, 4, 17), (True, 4, 17), (True, 2, 2**32+7), (False, 4, 19)]:
+        spec = dict(id='s', timestamps=[v.isoformat() for v in times[:10]], values=frame.values.tolist(),
+                    future_timestamps=[v.isoformat() for v in times[10:]], sample_count=4, seed=seed,
+                    sampling=dict(generator='torch_multinomial', temperature=.87, top_p=.91, top_k=13))
+        if size < 4:
+            spec['chunk_size'] = size
+        req = dict(schema_version=1, request_id='oracle', series=[spec], use_cache=cache)
+        actual = engine.forecast_results(req)['s']
+        expected = forecast_in_chunks(predictor, frame, times[:10], times[10:], 5, sample_count=4, seed=seed,
+                                      chunk_size=size, use_cache=cache, verbose=False, top_k=13, T=.87, top_p=.91)
+        for key in ('raw_paths', 'repaired_paths'):
+            np.testing.assert_allclose(getattr(actual,key), getattr(expected,key), rtol=3e-6, atol=3e-5)
+        assert actual.metadata['sampling']['generator'] == 'torch_multinomial'
+        if size == 2:
+            worker = forecast_rust(req, executable=os.environ['KRONOS_RUST_BIN'], model_dir=model,
+                                   tokenizer_dir=tok, device=device, max_context=12)
+            np.testing.assert_array_equal(np.asarray(worker['series'][0]['raw_paths'], dtype=np.float32), actual.raw_paths[0])
+        if first is None:
+            first = actual.raw_paths
+        if seed == 19:
+            assert not np.array_equal(first,actual.raw_paths)
+    assert torch.equal(before,state())
+
+
 @pytest.mark.skipif(not os.environ.get('KRONOS_TEST_NATIVE_MODULE'), reason='Requires the in-process extension')
 def test_resident_result_binds_loaded_bytes_and_consumed_history(native_checkpoints, tmp_path):
     import hashlib
