@@ -57,3 +57,22 @@ def test_cpu_only_host_returns_no_forecast(monkeypatch, capsys):
     assert stopped.value.code == 1
     captured = capsys.readouterr()
     assert captured.out == "" and "No NVIDIA GPU" in captured.err
+
+
+def test_native_without_extension_stops_before_download(monkeypatch, capsys):
+    import sys
+    monkeypatch.setattr(cli.torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(cli.torch.cuda, "get_device_name", lambda _: "test")
+    monkeypatch.setitem(sys.modules, "_kronos_native", None)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["--backend", "native"])
+    captured = capsys.readouterr()
+    assert stopped.value.code == 1 and not captured.out and "kronos-next-native wheel" in captured.err
+
+
+def test_amount_only_keeps_native_channel_order_without_inventing_output_volume(tmp_path):
+    source = tmp_path / "amount.csv"
+    source.write_text("timestamps,open,high,low,close,amount\n2024-01-01,1,2,1,2,170\n")
+    bars, _, _, columns = cli._inputs(options(csv=source, freq="1h"))
+    assert bars.iloc[0].tolist() == [1, 2, 1, 2, 0, 170]
+    assert columns == ["open", "high", "low", "close", "amount"]

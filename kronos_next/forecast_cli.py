@@ -52,16 +52,15 @@ def _inputs(args):
             raise ValueError("--freq must be a positive fixed interval, such as 1h")
         future = pd.date_range(history[-1] + freq, periods=steps, freq=freq)
     columns = [*_OHLC, *(c for c in ("volume", "amount") if c in frame)]
-    bars = frame.iloc[-_CONTEXT:][columns].copy()
-    for column in ("volume", "amount"):
-        if column not in bars:
-            bars[column] = 0.0
+    bars = frame.iloc[-_CONTEXT:].reindex(columns=[*_OHLC, "volume", "amount"], fill_value=0.)
     return bars, history, future, columns
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--csv", type=Path, help="history CSV with timestamps, open, high, low, close; default: synthetic demo")
+    parser.add_argument("--backend", choices=("torch", "native"), default="torch",
+                        help="forecast engine; native requires the matching optional Rust wheel")
     schedule = parser.add_mutually_exclusive_group()
     schedule.add_argument("--freq", help="fixed interval between forecast bars, e.g. 1h (no market calendar)")
     schedule.add_argument("--future", type=Path, help="CSV of actual future session timestamps in a timestamps column")
@@ -74,12 +73,29 @@ def main(argv=None):
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     source = "synthetic demo bars" if args.csv is None else str(args.csv)
-    print(f"Kronos-small on {torch.cuda.get_device_name(0)} | {source}", file=sys.stderr)
+    print(f"Kronos-small ({args.backend}) on {torch.cuda.get_device_name(0)} | {source}", file=sys.stderr)
     with redirect_stdout(sys.stderr):
-        model = Kronos.from_pretrained(_MODEL, revision=PINNED_HUB_REVISIONS[_MODEL], strict=True)
-        tokenizer = KronosTokenizer.from_pretrained(_TOKENIZER, revision=PINNED_HUB_REVISIONS[_TOKENIZER], strict=True)
-        predictor = KronosPredictor(model, tokenizer, device="cuda:0", max_context=_CONTEXT)
-        result = predictor.predict(bars, history, future, len(future), top_k=1, seed=0, verbose=False)
+        if args.backend == "native":
+            from huggingface_hub import snapshot_download
+            from kronos_ops.native_engine import NativeForecastEngine
+
+            try:
+                import _kronos_native  # noqa: F401
+            except ImportError as exc:
+                parser.exit(1, f"Native backend unavailable; install the matching kronos-next-native wheel: {exc}\n")
+            model_dir, tokenizer_dir = (snapshot_download(repo_id=repo, revision=PINNED_HUB_REVISIONS[repo],
+                                        allow_patterns=["config.json", "model.safetensors"]) for repo in (_MODEL, _TOKENIZER))
+            engine = NativeForecastEngine(model_dir, tokenizer_dir, device="cuda", max_context=_CONTEXT)
+            series = {"id": "cli", "values": bars.to_numpy().tolist(),
+                      "timestamps": [v.isoformat() for v in history], "future_timestamps": [v.isoformat() for v in future],
+                      "sample_count": 1, "seed": 0, "sampling": {"top_k": 1}}
+            response = engine.forecast({"schema_version": 1, "request_id": "cli", "series": [series]})
+            result = pd.DataFrame(response["series"][0]["mean"], index=future, columns=bars.columns, dtype=np.float32)
+        else:
+            model = Kronos.from_pretrained(_MODEL, revision=PINNED_HUB_REVISIONS[_MODEL], strict=True)
+            tokenizer = KronosTokenizer.from_pretrained(_TOKENIZER, revision=PINNED_HUB_REVISIONS[_TOKENIZER], strict=True)
+            predictor = KronosPredictor(model, tokenizer, device="cuda:0", max_context=_CONTEXT)
+            result = predictor.predict(bars, history, future, len(future), top_k=1, seed=0, verbose=False)
     result.to_csv(sys.stdout, columns=columns, index_label="timestamps")
     return 0
 

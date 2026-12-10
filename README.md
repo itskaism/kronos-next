@@ -68,6 +68,11 @@ For your own bars, append `--csv bars.csv --freq 1h --steps 6`. The CSV needs
 market with session breaks, use `--csv bars.csv --future sessions.csv` instead:
 the `timestamps` column in that file lists the exact forecast times.
 
+With the optional [native wheel](rust/README.md) installed in the same environment,
+`kronos-forecast --backend native` runs the same greedy GPU forecast and writes
+the same CSV columns. It uses the pinned Kronos-small pair and accepts the same
+calendar arguments. Without the wheel it exits rather than switching engines.
+
 ## Install
 
 Python 3.11, 3.12 or 3.13. The package is not on PyPI; install it from source with
