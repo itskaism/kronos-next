@@ -12,6 +12,25 @@ repository.
 
 ### Added
 
+- Experimental byte-pinned local snapshot and protocol CLI for the cross-market return research pilot.
+
+- Experimental chronological direct-quantile interval expansion, empirical interval scoring and explicit research fallback/abstention.
+
+- Experimental deterministic observed-text baseline with version-bound text hashes and availability masks.
+
+- Experimental shrunk residual-correlation joint return scenarios and empirical energy/variogram scores.
+
+- Experimental fixed-budget cross-market return-quantile ablation with unique cohort quotas, explicit epoch draws and held-out domain evaluation.
+
+- Experimental shared multi-stream encoder, masked numeric context, small domain adapters and direct marginal forecasting heads.
+
+- Experimental exact-byte intraday realized-variance runner, with delivery-aware fixed-budget residual learning and eight matched candidate arms.
+
+- Experimental continuous patch encoder and direct bounded variance residual head for research-only QLIKE experiments; existing checkpoint and inference paths are unchanged.
+- Experimental observed-only news version and feature-availability join, including delayed extraction, corrections and retractions.
+- Experimental common-origin realized-variance cohort with delivery-aware training boundaries and direct Log-HAR baselines.
+- Experimental as-of multi-resolution context assembly with explicit delayed and missing feature masks.
+
 - `scripts/gpu_preflight.py` checks the requested GPU count and verifies a CUDA matrix multiplication on every visible device. The accompanying Vast.ai rental guide has not been tested on a rented host ([#66](https://github.com/itskaism/kronos-next/issues/66)).
 - `kronos-forecast` runs a real forecast on an existing NVIDIA GPU with no provider setup. Start with synthetic bars or supply your own CSV and forecast schedule.
 - Score empirical forecast distributions in Rust against aligned observations. A [weekly benchmark](docs/README.md#frozen-weekly-price-pilot) reports the same CRPS and interval metrics for EUR/USD and Brent baselines.

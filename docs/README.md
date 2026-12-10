@@ -44,6 +44,26 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [Byte-pinned context inputs](research/v2-context-snapshot.md): bounded local snapshots and exact-byte protocol binding.
+
+- [Direct interval reliability](research/v2-interval-reliability.md): separate chronological calibration, interval scores and research fallback.
+
+- [Observed text baseline](research/v2-observed-text.md): deterministic text features with exact version and availability binding.
+
+- [Joint return scenario baseline](research/v2-joint-scenarios.md): past-issued residual correlation and multivariate empirical scores.
+
+- [Cross-market return-quantile pilot](research/v2-cross-market-training.md): shared cutoff, quota sampling, and held-out domain controls.
+
+- [Experimental multi-context encoder](research/v2-context-fusion.md): masked fusion, shared/domain ablations and direct task heads.
+
+- [Registered realized-variance pilot](research/v2-variance-runner.md): explicit intraday sessions, delivered labels and eight matched retrospective controls.
+
+- [Experimental V2 research sequence](research/v2-sequence.md): staged implementation, evidence gates and a proposed real-data protocol.
+- [Experimental direct variance residual head](research/v2-residual-pilot.md): continuous patches, missingness and a baseline-initialized multi-horizon head.
+- [Observed news versions](research/observed-news.md): publication, delivery and feature clocks.
+- [Shared realized-variance cohorts](research/variance-cohorts.md): delivery-aware windows and Log-HAR baselines.
+- [As-of multi-resolution context](research/asof-context.md): completed-bar history alignment and observed masks.
+
 Dated measurements by the maintainers. The evidence files they cite are local
 and not distributed.
 
