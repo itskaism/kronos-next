@@ -44,6 +44,8 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [Joint return scenario baseline](research/v2-joint-scenarios.md): past-issued residual correlation and multivariate empirical scores.
+
 - [Cross-market return-quantile pilot](research/v2-cross-market-training.md): shared cutoff, quota sampling, and held-out domain controls.
 
 - [Experimental multi-context encoder](research/v2-context-fusion.md): masked fusion, shared/domain ablations and direct task heads.

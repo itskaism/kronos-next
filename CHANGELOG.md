@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Experimental shrunk residual-correlation joint return scenarios and empirical energy/variogram scores.
+
 - Experimental fixed-budget cross-market return-quantile ablation with unique cohort quotas, explicit epoch draws and held-out domain evaluation.
 
 - Experimental shared multi-stream encoder, masked numeric context, small domain adapters and direct marginal forecasting heads.
