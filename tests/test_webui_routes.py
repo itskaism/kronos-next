@@ -766,6 +766,62 @@ def _publish_timeframe_fixture(web, name="H1", schema=2):
     return bars, manifest
 
 
+@pytest.mark.skipif(not os.environ.get('KRONOS_TEST_NATIVE_WEB'), reason='requires the native wheel')
+def test_native_registered_web_conditioned_local_checkpoint(web, monkeypatch, tmp_path):
+    from contextlib import nullcontext
+    from tests.test_core_numerics import tiny_pair
+    from kronos_ops.native_engine import NativeForecastEngine
+    from kronos_ops.research_training import inspect_research_checkpoints
+    from model import KronosPredictor
+    from model.forecast import ForecastResult
+    from kronos_ops.forecast_chunks import forecast_in_chunks
+
+    device = os.environ.get('KRONOS_TEST_NATIVE_DEVICE', 'cpu')
+    _, manifest = _publish_timeframe_fixture(web)
+    model, tokenizer = tiny_pair(dropout=0.)
+    model.configure_timeframes(["H1", "MN1"])
+    paths = {k: str(tmp_path/k) for k in ('predictor','tokenizer')}
+    model.save_pretrained(paths['predictor']); tokenizer.save_pretrained(paths['tokenizer'])
+    identity = inspect_research_checkpoints(paths)
+    local = dict(**paths, checkpoint_identity=identity, timeframes=['H1','MN1'])
+    monkeypatch.setattr(web_app,'training_manager',lambda: SimpleNamespace(resolve_model=lambda _:local,
+                                                                          inference_guard=lambda _:nullcontext()))
+    monkeypatch.setattr(web_app,'_available_model_catalog',lambda:{'trained-test':dict(training_job_id='fixture',
+                       name='conditioned',description='fixture',params='fixture',context_length=16)})
+    monkeypatch.setenv('KRONOS_WEB_FORECAST_BACKEND','native')
+    payload = dict(model_key='trained-test', device=device)
+    assert web.client.post('/api/load-model',json=payload).status_code == 200
+    query = dict(file_path=manifest['file_id'],start_date='2024-01-01',model_key='trained-test')
+    response = web.client.post('/api/predict',json=query)
+    assert response.status_code == 200, response.json
+    saved = ForecastReceiptStore(web.results_dir).load(response.json['receipt_id'])
+    result = ForecastResult.from_dict(saved['forecast'])
+    assert result.metadata['conditioning']['timeframes'] == ['H1']
+    assert result.metadata['conditioning']['supported_timeframes'] == local['timeframes']
+    assert result.metadata['declared_provenance']['training_checkpoint'] == identity
+    assert web.client.post('/api/predict',json=dict(query,timeframe='MN1')).status_code == 400
+    assert web.client.post('/api/predict',json=web.request).status_code == 400
+    engine = web_app.predictor.model
+    spec = dict(id='s', values=web.frame.iloc[:4][['open','high','low','close']].to_numpy().tolist(),
+                timestamps=[pd.Timestamp(v).isoformat() for v in web.frame.timestamps[:4]],
+                future_timestamps=[pd.Timestamp(v).isoformat() for v in web.frame.timestamps[4:7]],sample_count=3,seed=29,
+                chunk_size=2,sampling={'generator':'torch_multinomial','top_k':4})
+    req = dict(schema_version=1,request_id='conditioned',series=[spec],use_cache=True)
+    for name in (None,'M5'):
+        if name: spec['timeframe']=name
+        with pytest.raises(ValueError,match='timeframe'): engine.forecast_results(req)
+    ref = KronosPredictor(model,tokenizer,device=device,max_context=16)
+    for name in local['timeframes']:
+        spec['timeframe']=name
+        actual=engine.forecast_results(req)['s']
+        oracle=forecast_in_chunks(ref,web.frame.iloc[:4],web.frame.timestamps[:4],web.frame.timestamps[4:7],3,
+                                  chunk_size=2,sample_count=3,seed=29,use_cache=True,top_k=4,timeframe=name,verbose=False)
+        np.testing.assert_allclose(actual.raw_paths,oracle.raw_paths,rtol=3e-6,atol=3e-5)
+    monkeypatch.setattr(NativeForecastEngine,'loaded_files',property(lambda self:{}))
+    assert web.client.post('/api/load-model',json=payload).status_code == 409
+    assert web_app.predictor.model is engine
+
+
 @pytest.mark.parametrize("schema", [2, 3])
 def test_unified_forecast_uses_verified_conditioning_and_effective_sizes(web, monkeypatch, schema):
     import torch

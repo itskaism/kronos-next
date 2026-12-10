@@ -29,6 +29,7 @@ class NativeWebPredictor:
         top_p,
         sample_count,
         provenance,
+        timeframe=None,
     ):
         if len(df) != len(x_timestamp) or len(y_timestamp) != pred_len:
             raise ValueError("Native input and timestamps must have matching lengths")
@@ -49,6 +50,8 @@ class NativeWebPredictor:
             "seed": randbits(63),
             "sampling": {"temperature": T, "top_p": top_p},
         }
+        if timeframe is not None:
+            spec["timeframe"] = timeframe
         return self.model.forecast_results(
             {"schema_version": 1, "request_id": "web", "series": [spec]},
             provenance=provenance,
@@ -80,6 +83,19 @@ def load_registered_native(config, device):
         identities[role] = {"repo_id": repo, "revision": revision}
     for role, pin in identities.items():
         paths[role] = snapshot_download(**pin, allow_patterns=list(files))
+    return _load_verified(paths, expected, identities, config, device)
+
+
+def load_trained_native(local, config, device):
+    identity = local["checkpoint_identity"]
+    keys = {"model": "predictor", "tokenizer": "tokenizer"}
+    paths = {role: local[key] for role, key in keys.items()}
+    expected = {role: {name: identity[key]["files"][name] for name in ("config.json", "model.safetensors")}
+                for role, key in keys.items()}
+    return _load_verified(paths, expected, identity, config, device)
+
+
+def _load_verified(paths, expected, identities, config, device):
     engine = NativeForecastEngine(
         paths["model"],
         paths["tokenizer"],
@@ -88,5 +104,5 @@ def load_registered_native(config, device):
         evidence=True,
     )
     if engine.loaded_files != expected:
-        raise ValueError("decoded checkpoint bytes differ from the registered release")
+        raise ValueError("decoded checkpoint bytes differ from the registered identity")
     return NativeWebPredictor(engine, device, config["context_length"], identities)

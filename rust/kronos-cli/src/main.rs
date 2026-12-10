@@ -483,9 +483,7 @@ fn forecast_json(o: &Options) -> Result<(), String> {
     };
     if o.values.contains_key("timeframe") {
         return Err(
-            "forecast-json does not support --timeframe; use forecast or bench for a \
-             timeframe-conditioned checkpoint"
-                .into(),
+            "forecast-json takes timeframe per series in JSON, not as a --timeframe flag".into(),
         );
     }
     let input: Box<dyn Read> = match o.text("request")? {

@@ -17,6 +17,7 @@ pub mod nn;
 pub mod path_risk;
 pub mod predictor;
 pub mod sampling;
+pub mod token_draws;
 pub mod tokenizer;
 
 #[cfg(test)]

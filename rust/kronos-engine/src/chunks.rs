@@ -1,6 +1,7 @@
 //! Bounded workspace, independent per-chunk draws. See `kronos_ops/forecast_chunks.py`.
 use crate::error::{request, Result};
-use crate::{Engine, ForecastOutput, ForecastRequest, InferenceOptions, Series, SplitMix64};
+use crate::token_draws::Seeded;
+use crate::{Engine, ForecastOutput, ForecastRequest, InferenceOptions, Series};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -56,10 +57,11 @@ impl Engine {
         series: &Series,
         req: &ForecastRequest,
         options: InferenceOptions<'_>,
-        seed: u64,
+        source: impl Into<Seeded>,
         chunk_size: i64,
         mut visit: impl FnMut(ChunkInfo, ForecastOutput) -> Result<()>,
     ) -> Result<()> {
+        let Seeded(algorithm, seed) = source.into();
         if req.sample_count <= 0
             || chunk_size <= 0
             || req.pred_len <= 0
@@ -86,7 +88,7 @@ impl Engine {
                 chunk_seed(seed, (offset / limit) as u64)
             };
             let out =
-                self.forecast_with_options(series, &part, &mut SplitMix64::new(s), options)?;
+                self.forecast_with_options(series, &part, &mut Seeded(algorithm, s), options)?;
             visit(
                 ChunkInfo {
                     offset,

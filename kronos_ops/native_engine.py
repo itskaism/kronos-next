@@ -21,6 +21,11 @@ class NativeForecastEngine:
         value = self._engine.evidence_json
         return None if value is None else json.loads(value)['files']
 
+    @property
+    def timeframes(self):
+        value = self._engine.evidence_json
+        return () if value is None else tuple(json.loads(value)['supported_timeframes'])
+
     def forecast(self, request):
         payload = json.dumps(request, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode()
         return _validate_response(json.loads(self._engine.forecast_json(payload)), request)
@@ -71,6 +76,11 @@ class NativeForecastEngine:
                         'checkpoints': identities, 'series': [series], 'declared_provenance': declared,
                         'sampling': sampling, 'raw_quantiles': 'uncalibrated',
                         'use_cache': snapshot.get('use_cache', False), **settings}
+            if spec.get('timeframe') is not None:
+                from model.timeframes import TIMEFRAME_IDS
+                metadata['conditioning'] = {'kind': 'additive_timeframe_embedding', 'registry': dict(TIMEFRAME_IDS),
+                                            'supported_timeframes': settings['supported_timeframes'],
+                                            'timeframes': [spec['timeframe']], 'joint_context_fusion': False}
             results[row['id']] = ForecastResult(np.asarray(row['raw_paths'], dtype=np.float32)[None],
                                                 np.asarray(row['repaired_paths'], dtype=np.float32)[None],
                                                 (index,), metadata)

@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::calendar::parse_timestamp;
 use crate::error::{request, Error, Result};
-use crate::{Engine, ForecastRequest, SamplingParams, Series, SplitMix64};
+use crate::token_draws::{GeneratorKind, Seeded};
+use crate::{Engine, ForecastRequest, SamplingParams, Series};
 
 pub const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 128 * 1024 * 1024;
@@ -17,6 +18,7 @@ pub struct SamplingInput {
     pub temperature: f64,
     pub top_k: i64,
     pub top_p: f64,
+    pub generator: GeneratorKind,
 }
 impl Default for SamplingInput {
     fn default() -> Self {
@@ -24,6 +26,7 @@ impl Default for SamplingInput {
             temperature: 1.0,
             top_k: 0,
             top_p: 0.9,
+            generator: GeneratorKind::default(),
         }
     }
 }
@@ -40,6 +43,8 @@ pub struct SeriesInput {
     pub seed: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chunk_size: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeframe: Option<String>,
     #[serde(default)]
     pub sampling: SamplingInput,
 }
@@ -192,6 +197,9 @@ pub fn forecast_batch(engine: &Engine, batch: &BatchRequest) -> Result<BatchResp
     let mut results = Vec::with_capacity(batch.series.len());
     for item in &batch.series {
         let (series, req) = item.engine_input(batch.use_cache)?;
+        let options = crate::InferenceOptions {
+            timeframe: item.timeframe.as_deref(),
+        };
         let mut response = SeriesResponse {
             id: item.id.clone(),
             timestamps: item.future_timestamps.clone(),
@@ -223,13 +231,18 @@ pub fn forecast_batch(engine: &Engine, batch: &BatchRequest) -> Result<BatchResp
             engine.visit_chunks(
                 &series,
                 &req,
-                Default::default(),
-                item.seed,
+                options,
+                Seeded(item.sampling.generator, item.seed),
                 size,
                 &mut append,
             )?;
         } else {
-            let out = engine.forecast(&series, &req, &mut SplitMix64::new(item.seed))?;
+            let out = engine.forecast_with_options(
+                &series,
+                &req,
+                &mut Seeded(item.sampling.generator, item.seed),
+                options,
+            )?;
             append(
                 crate::chunks::ChunkInfo {
                     offset: 0,
@@ -297,7 +310,7 @@ mod tests {
             for (item, result) in b.series.iter().zip(response.series) {
                 let (series, req) = item.engine_input(use_cache).unwrap();
                 let single = engine
-                    .forecast(&series, &req, &mut SplitMix64::new(item.seed))
+                    .forecast(&series, &req, &mut crate::SplitMix64::new(item.seed))
                     .unwrap();
                 assert!(paths(&single.raw, single.pred_len).eq(result.raw_paths.iter().cloned()));
                 assert!(paths(&single.repaired, single.pred_len)
