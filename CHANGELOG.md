@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- [E4 non-OHLC signals study](docs/research/e4-non-ohlc-signals.md) with offline replay, a joint test of variance forecasts and net perpetual returns, and an audit ledger.
+
 - [E3 intraday variance study](docs/research/e3-intraday-rv-scale-free.md) with an offline replay command, scale-equivariance checks and separate audits for held-out instruments and crypto.
 
 - [E2 cross-market FX risk experiment](docs/research/v2-fx-cross-market-risk.md) with 14 matched-budget neural arms, statistical baselines and a separate audit on held-out currencies.

@@ -44,6 +44,8 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [E4 non-OHLC signals protocol](research/e4-non-ohlc-signals.md): test dealer quotes and crypto market data against price-only risk forecasts and compare perpetual portfolios after funding and costs.
+
 - [E3 scale-free intraday variance protocol](research/e3-intraday-rv-scale-free.md): compare a sequence forecast with statistical and neural baselines on familiar instruments, unseen instruments and held-out crypto.
 
 - [E2 cross-market FX risk protocol](research/v2-fx-cross-market-risk.md): test whether peer currencies and lagged Brent improve daily variance forecasts on familiar and held-out currencies.
