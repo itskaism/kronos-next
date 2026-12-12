@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Experimental causal volatility-regime-conditioned conformal interval calibration, four-arm fallback/abstention evaluation (`kronos_ops.regime_reliability`) and reproducible weekly reference-mark CLI (`examples/weekly_calibrated_intervals.py`).
+
 - Experimental label-free V2 candidate replay and frozen paired outcome scoring with declared feature schema binding.
 
 - Optional predeclared neural research-arm weight retention with safetensors, exact identity and strict restore.

@@ -44,6 +44,8 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [Causal regime-conditioned interval reliability](research/v2-regime-reliability.md): train-only volatility filtering paired with chronological conformal interval calibration, fallback/abstention and paired block-bootstrap scoring.
+
 - [Frozen V2 replay](research/v2-frozen-replay.md): retained candidate inference without labels and exact-cohort scoring.
 
 - [Retained research candidate](research/v2-retained-weights.md): opt-in fixed-arm weight export and strict restoration.
