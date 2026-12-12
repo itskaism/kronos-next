@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- [E2 cross-market FX risk experiment](docs/research/v2-fx-cross-market-risk.md) with 14 matched-budget neural arms, statistical baselines and a separate audit on held-out currencies.
+
 - [E1 weekly representation audit](docs/research/e1-representation-audit.md) for Mini, Small and Base, with reconstruction diagnostics, train-only linear probes and paired comparisons against the quantized representation.
 
 - Drop-in `NativeKronosPredictor` in `kronos_ops/native_engine.py` matching `KronosPredictor`'s `predict`, `predict_batch`, `forecast`, `forecast_batch`, `pin_checkpoint_identity`, and `unpin_checkpoint_identity` APIs over an evidence-enabled `NativeForecastEngine` (with `from_engine`, whole-second timezone preservation, and multi-series schema-v1 batching).
