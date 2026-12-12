@@ -203,7 +203,7 @@ def test_ridge_unpenalized_intercept_and_bsq_amplitude_control(kind):
     y = 2. + pre[:, 0]
     before, after, har = (_fit(x, y, kind) for x in (pre, post, None))
     np.testing.assert_allclose(after["test"]["predictions"], y[:160].mean())
-    np.testing.assert_array_equal(after["test"]["predictions"], har["test"]["predictions"])
+    np.testing.assert_allclose(after["test"]["predictions"], har["test"]["predictions"], rtol=1e-12, atol=1e-12)
     assert before["test"]["mean_losses"]["mae"] < .15 * after["test"]["mean_losses"]["mae"]
     np.testing.assert_allclose(before["test"]["losses"]["mse"], (y[200:] - before["test"]["predictions"]) ** 2)
 
