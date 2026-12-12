@@ -365,19 +365,35 @@ def test_live_ownership_prevents_inode_aba_and_preserves_replacement(
 
 
 def test_successful_release_closes_all_ownership_descriptors(tmp_path: Path) -> None:
+    import gc
     from kronos_ops.local_io import atomic_create_text, release_created_files
 
     fd_root = Path("/proc/self/fd")
+    tmp_prefix = str(tmp_path.resolve())
+    gc.collect()
     before = len(tuple(fd_root.iterdir()))
     for index in range(25):
         token = atomic_create_text(
             tmp_path / f"run-{index}" / "evidence.json",
             "owned\n",
         )
+        assert token.ownership_fd >= 0
         release_created_files((token,))
+        with pytest.raises(OSError, match="released"):
+            _ = token.ownership_fd
     after = len(tuple(fd_root.iterdir()))
 
-    assert after == before
+    leaked = []
+    for entry in fd_root.iterdir():
+        try:
+            target = os.readlink(entry)
+        except OSError:
+            continue
+        if target.startswith(tmp_prefix):
+            leaked.append(target)
+
+    assert not leaked
+    assert after <= before
 
 
 def test_double_release_cannot_close_reused_unrelated_descriptor(
