@@ -14,6 +14,8 @@ repository.
 
 - Drop-in `NativeKronosPredictor` in `kronos_ops/native_engine.py` matching `KronosPredictor`'s `predict`, `predict_batch`, `forecast`, `forecast_batch`, `pin_checkpoint_identity`, and `unpin_checkpoint_identity` APIs over an evidence-enabled `NativeForecastEngine` (with `from_engine`, whole-second timezone preservation, and multi-series schema-v1 batching).
 
+- Native CLI/Web/CI parity: `kronos-rs forecast`/`bench` now accept `--generator splitmix64|torch-multinomial` and `--chunk-size N`, `NativeWebPredictor.forecast` accepts validated `top_k`, `seed`, `use_cache`, and `generator` kwargs, `kronos-forecast` verifies checkpoint manifest SHA-256 hashes on `--backend native` and exposes `--device cpu|cuda` plus sampling/cache flags, and Rust CI gates `Kronos-mini` + `Kronos-Tokenizer-2k` CPU parity alongside `Kronos-small`.
+
 - Native Rust forecast checks (`repair_report`, `agreement_report`) and receipt summary (`summarize_forecast`) in `kronos_engine::checks`, on `ForecastOutput`, and via `_kronos_native` PyO3 JSON bindings.
 
 - Experimental causal volatility-regime-conditioned conformal interval calibration, four-arm fallback/abstention evaluation (`kronos_ops.regime_reliability`) and reproducible weekly reference-mark CLI (`examples/weekly_calibrated_intervals.py`).

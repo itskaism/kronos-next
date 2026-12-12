@@ -13,15 +13,18 @@ on:
       - "kronos_ops/native_engine.py"
       - "kronos_ops/forecast_checks.py"
       - "kronos_ops/forecast_receipt.py"
+      - "kronos_next/forecast_cli.py"
       - "webui/native_forecast.py"
       - "webui/app.py"
       - "tests/test_webui_routes.py"
       - "tests/test_rust_process_client.py"
       - "tests/test_rust_forecast_checks.py"
       - "tests/test_native_predictor.py"
+      - "tests/test_cloud_forecast_cli.py"
       - "tests/conftest.py"
       - "scripts/run_network_isolated.py"
       - "evidence/checkpoint-manifest.json"
+      - "evidence/checkpoint-manifest-mini.json"
       - "pyproject.toml"
       - "uv.lock"
       - ".github/workflows/rust.yml"
@@ -33,15 +36,18 @@ on:
       - "kronos_ops/native_engine.py"
       - "kronos_ops/forecast_checks.py"
       - "kronos_ops/forecast_receipt.py"
+      - "kronos_next/forecast_cli.py"
       - "webui/native_forecast.py"
       - "webui/app.py"
       - "tests/test_webui_routes.py"
       - "tests/test_rust_process_client.py"
       - "tests/test_rust_forecast_checks.py"
       - "tests/test_native_predictor.py"
+      - "tests/test_cloud_forecast_cli.py"
       - "tests/conftest.py"
       - "scripts/run_network_isolated.py"
       - "evidence/checkpoint-manifest.json"
+      - "evidence/checkpoint-manifest-mini.json"
       - "pyproject.toml"
       - "uv.lock"
       - ".github/workflows/rust.yml"
@@ -234,3 +240,85 @@ jobs:
           KRONOS_WEB_TEST_SNAPSHOT="$RUNNER_TEMP/checkpoint-snapshot" \
             .venv/bin/python scripts/run_network_isolated.py -- \
             .venv/bin/python -m pytest tests/test_webui_routes.py -k native_registered_web --disable-socket -vv
+      - name: Verify Kronos-mini and Tokenizer-2k evidence
+        run: >-
+          .venv/bin/python scripts/verify_checkpoint_manifest.py
+          --manifest evidence/checkpoint-manifest-mini.json
+          --output "$RUNNER_TEMP/mini-verification.json"
+          --snapshot-dir "$RUNNER_TEMP/mini-snapshot"
+      - name: Compare kronos-rs CLI parity on Kronos-mini and run forecast CLI tests
+        env:
+          HF_HUB_OFFLINE: "1"
+          PYTHONPATH: ${{ github.workspace }}
+          KRONOS_RUST_BIN: ${{ github.workspace }}/rust/target/release/kronos-rs
+        run: |
+          .venv/bin/python scripts/run_network_isolated.py -- .venv/bin/python - "$RUNNER_TEMP/mini-snapshot" <<'PY'
+          import os, subprocess, sys, tempfile
+          from pathlib import Path
+          import numpy as np
+          import pandas as pd
+          from kronos_next import Kronos, KronosPredictor, KronosTokenizer
+          from kronos_ops.forecast_chunks import forecast_in_chunks
+          from tests.data.synthetic_financial import FEATURE_NAMES, synthetic_bars
+
+          snap = Path(sys.argv[1])
+          model_dir, tok_dir = snap / "checkpoint", snap / "tokenizer"
+          bars = synthetic_bars(27)
+          history = bars.iloc[:24].reset_index(drop=True)
+          future = bars["timestamps"].iloc[24:27].reset_index(drop=True)
+
+          model = Kronos.from_pretrained(str(model_dir), local_files_only=True, strict=True).eval()
+          tokenizer = KronosTokenizer.from_pretrained(str(tok_dir), local_files_only=True, strict=True).eval()
+          predictor = KronosPredictor(model, tokenizer, device="cpu", max_context=512)
+
+          with tempfile.TemporaryDirectory() as tmp:
+              tmp_path = Path(tmp)
+              data_csv = tmp_path / "bars.csv"
+              bars.to_csv(data_csv, index=False)
+
+              # Single-chunk (samples=2, chunk_size=2) matches KronosPredictor.forecast directly.
+              out_single = tmp_path / "single.csv"
+              paths_single = tmp_path / "single-paths.csv"
+              subprocess.run(
+                  [
+                      os.environ["KRONOS_RUST_BIN"], "forecast",
+                      "--model", str(model_dir), "--tokenizer", str(tok_dir),
+                      "--data", str(data_csv), "--history-rows", "24", "--pred-len", "3",
+                      "--samples", "2", "--chunk-size", "2", "--generator", "torch-multinomial",
+                      "--temperature", "1.0", "--top-k", "0", "--top-p", "0.9", "--seed", "7",
+                      "--device", "cpu", "--out", str(out_single), "--paths-out", str(paths_single),
+                  ],
+                  check=True,
+              )
+              py_single = predictor.forecast(
+                  history[FEATURE_NAMES], history["timestamps"], future, 3,
+                  T=1.0, top_k=0, top_p=0.9, sample_count=2, seed=7, use_cache=False, verbose=False,
+              )
+              rust_single = pd.read_csv(out_single)[FEATURE_NAMES].to_numpy(dtype=np.float32)
+              np.testing.assert_allclose(rust_single, py_single.mean_frame()[FEATURE_NAMES].to_numpy(dtype=np.float32), rtol=1e-5, atol=1e-3)
+              rust_raw = pd.read_csv(paths_single)[FEATURE_NAMES].to_numpy(dtype=np.float32).reshape(2, 3, 6)
+              np.testing.assert_allclose(rust_raw, py_single.raw_paths[0], rtol=1e-5, atol=1e-3)
+
+              # Multi-chunk (samples=4, chunk_size=2) matches forecast_in_chunks.
+              out_chunked = tmp_path / "chunked.csv"
+              subprocess.run(
+                  [
+                      os.environ["KRONOS_RUST_BIN"], "forecast",
+                      "--model", str(model_dir), "--tokenizer", str(tok_dir),
+                      "--data", str(data_csv), "--history-rows", "24", "--pred-len", "3",
+                      "--samples", "4", "--chunk-size", "2", "--generator", "torch-multinomial",
+                      "--temperature", "1.0", "--top-k", "0", "--top-p", "0.9", "--seed", "7",
+                      "--device", "cpu", "--out", str(out_chunked),
+                  ],
+                  check=True,
+              )
+              py_chunked = forecast_in_chunks(
+                  predictor, history[FEATURE_NAMES], history["timestamps"], future, 3,
+                  sample_count=4, chunk_size=2, T=1.0, top_k=0, top_p=0.9, seed=7, use_cache=False, verbose=False,
+              )
+              rust_chunked = pd.read_csv(out_chunked)[FEATURE_NAMES].to_numpy(dtype=np.float32)
+              np.testing.assert_allclose(rust_chunked, py_chunked.mean_frame()[FEATURE_NAMES].to_numpy(dtype=np.float32), rtol=1e-5, atol=1e-3)
+          print("Kronos-mini + Tokenizer-2k CPU CLI parity OK")
+          PY
+          .venv/bin/python scripts/run_network_isolated.py -- \
+            .venv/bin/python -m pytest tests/test_cloud_forecast_cli.py --disable-socket -vv

@@ -10,6 +10,8 @@ from kronos_ops.checkpoint_registry import PINNED_HUB_REVISIONS, RELEASED_PAIR_M
 from kronos_ops.native_engine import NativeForecastEngine
 from model.forecast import COLUMNS
 
+_GENERATORS = ("native_splitmix64_inverse_cdf", "torch_multinomial")
+
 
 class NativeWebPredictor:
     def __init__(self, engine, device, max_context, identities):
@@ -30,9 +32,25 @@ class NativeWebPredictor:
         sample_count,
         provenance,
         timeframe=None,
+        top_k=0,
+        seed=None,
+        use_cache=False,
+        generator=None,
     ):
         if len(df) != len(x_timestamp) or len(y_timestamp) != pred_len:
             raise ValueError("Native input and timestamps must have matching lengths")
+        if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 0:
+            raise ValueError("top_k must be a non-negative integer")
+        if not isinstance(use_cache, bool):
+            raise ValueError("use_cache must be a boolean")
+        if seed is None:
+            request_seed = randbits(63)
+        elif isinstance(seed, bool) or not isinstance(seed, int) or not (0 <= seed < 2**63):
+            raise ValueError("seed must be an integer in [0, 2**63)")
+        else:
+            request_seed = seed
+        if generator is not None and (not isinstance(generator, str) or generator not in _GENERATORS):
+            raise ValueError(f"generator must be one of {_GENERATORS}")
         columns = list(COLUMNS[:4])
         if "volume" in df:
             columns.append("volume")
@@ -41,19 +59,22 @@ class NativeWebPredictor:
             columns.append("volume")
         if "amount" in df:
             columns.append("amount")
+        sampling = {"temperature": T, "top_k": top_k, "top_p": top_p}
+        if generator is not None:
+            sampling["generator"] = generator
         spec = {
             "id": "web",
             "values": df[columns].to_numpy().tolist(),
             "timestamps": [v.isoformat() for v in x_timestamp],
             "future_timestamps": [v.isoformat() for v in y_timestamp],
             "sample_count": sample_count,
-            "seed": randbits(63),
-            "sampling": {"temperature": T, "top_p": top_p},
+            "seed": request_seed,
+            "sampling": sampling,
         }
         if timeframe is not None:
             spec["timeframe"] = timeframe
         return self.model.forecast_results(
-            {"schema_version": 1, "request_id": "web", "series": [spec]},
+            {"schema_version": 1, "request_id": "web", "series": [spec], "use_cache": use_cache},
             provenance=provenance,
         )["web"]
 

@@ -8,8 +8,9 @@ use std::time::Instant;
 
 use kronos_engine::calendar::{civil_from_days, parse_timestamp, ClockKind};
 use kronos_engine::forecast::COLUMNS;
+use kronos_engine::token_draws::{GeneratorKind, Seeded};
 use kronos_engine::{
-    Engine, ForecastOutput, ForecastRequest, InferenceOptions, SamplingParams, Series, SplitMix64,
+    Engine, ForecastOutput, ForecastRequest, InferenceOptions, SamplingParams, Series,
 };
 use tch::Device;
 
@@ -31,7 +32,9 @@ options:
   --temperature T    (default 1.0)
   --top-k K          0 disables (default 0)
   --top-p P          1.0 disables (default 0.9)
-  --seed S           seed of the SplitMix64 uniform stream (default: random)
+  --seed S           seed for the draw generator (default: random)
+  --generator NAME   splitmix64 (default) or torch-multinomial
+  --chunk-size N     stream draws in chunks of at most N paths (default: all at once)
   --max-context N    (default 512)
   --timeframe NAME   exact supported name, required only by a conditioned checkpoint
   --step-seconds S   spacing of forecast timestamps beyond the file (default: last spacing)
@@ -215,8 +218,37 @@ struct Setup {
     series: Series,
     request: ForecastRequest,
     seed: u64,
+    generator: GeneratorKind,
+    chunk_size: Option<i64>,
     clock_kind: ClockKind,
     timeframe: Option<String>,
+}
+
+fn generator(o: &Options) -> Result<GeneratorKind, String> {
+    match o.values.get("generator").map(String::as_str) {
+        None | Some("splitmix64") => Ok(GeneratorKind::NativeSplitmix64InverseCdf),
+        Some("torch-multinomial" | "torch_multinomial") => Ok(GeneratorKind::TorchMultinomial),
+        Some(other) => Err(format!(
+            "--generator must be splitmix64 or torch-multinomial, got {other:?}"
+        )),
+    }
+}
+
+fn chunk_size(o: &Options) -> Result<Option<i64>, String> {
+    match o.values.get("chunk-size") {
+        None => Ok(None),
+        Some(raw) => {
+            let value: usize = raw
+                .parse()
+                .map_err(|_| format!("--chunk-size: cannot parse {raw:?}"))?;
+            if value == 0 {
+                return Err("--chunk-size must be a positive integer".into());
+            }
+            let value = i64::try_from(value)
+                .map_err(|_| format!("--chunk-size: value {value} exceeds i64 range"))?;
+            Ok(Some(value))
+        }
+    }
 }
 
 fn device(o: &Options) -> Result<Device, String> {
@@ -230,6 +262,8 @@ fn device(o: &Options) -> Result<Device, String> {
 }
 
 fn setup(o: &Options) -> Result<Setup, String> {
+    let generator = generator(o)?;
+    let chunk_size = chunk_size(o)?;
     let device = device(o)?;
     let mut engine = Engine::load(
         &PathBuf::from(o.text("model")?),
@@ -298,6 +332,8 @@ fn setup(o: &Options) -> Result<Setup, String> {
         series,
         request,
         seed,
+        generator,
+        chunk_size,
         clock_kind: table.clock_kind,
         timeframe,
     })
@@ -369,20 +405,66 @@ fn forecast_csv(
     }
 }
 
-fn forecast(o: &Options) -> Result<(), String> {
-    let levels = quantile_levels(o)?;
-    let s = setup(o)?;
-    let output = s
-        .engine
-        .forecast_with_options(
+fn execute_forecast(s: &Setup) -> Result<ForecastOutput, String> {
+    let options = InferenceOptions {
+        timeframe: s.timeframe.as_deref(),
+    };
+    let mut seeded = Seeded(s.generator, s.seed);
+    let Some(chunk_size) = s.chunk_size else {
+        return s
+            .engine
+            .forecast_with_options(&s.series, &s.request, &mut seeded, options)
+            .map_err(|e| e.to_string());
+    };
+    let mut sample_count = 0usize;
+    let mut pred_len = 0usize;
+    let mut raw = Vec::new();
+    let mut repaired = Vec::new();
+    let mut normalization = None;
+    s.engine
+        .visit_chunks(
             &s.series,
             &s.request,
-            &mut SplitMix64::new(s.seed),
-            InferenceOptions {
-                timeframe: s.timeframe.as_deref(),
+            options,
+            seeded,
+            chunk_size,
+            |_, out| {
+                out.validate_paths()?;
+                if normalization.is_none() {
+                    pred_len = out.pred_len;
+                    normalization = Some(out.normalization.clone());
+                    if let Some(total) = usize::try_from(s.request.sample_count)
+                        .ok()
+                        .and_then(|n| n.checked_mul(pred_len))
+                        .and_then(|n| n.checked_mul(6))
+                    {
+                        raw.reserve(total);
+                        repaired.reserve(total);
+                    }
+                }
+                sample_count += out.sample_count;
+                raw.extend_from_slice(&out.raw);
+                repaired.extend_from_slice(&out.repaired);
+                Ok(())
             },
         )
         .map_err(|e| e.to_string())?;
+    let normalization = normalization.ok_or("no forecast chunks produced")?;
+    Ok(ForecastOutput {
+        sample_count,
+        pred_len,
+        raw,
+        repaired,
+        s1_tokens: Vec::new(),
+        s2_tokens: Vec::new(),
+        normalization,
+    })
+}
+
+fn forecast(o: &Options) -> Result<(), String> {
+    let levels = quantile_levels(o)?;
+    let s = setup(o)?;
+    let output = execute_forecast(&s)?;
     let csv = forecast_csv(
         &output,
         &s.request.future_wall_seconds,
@@ -425,16 +507,26 @@ fn bench(o: &Options) -> Result<(), String> {
     for i in 0..warmup + reps {
         synchronize(device);
         let started = Instant::now();
-        s.engine
-            .forecast_with_options(
-                &s.series,
-                &s.request,
-                &mut SplitMix64::new(s.seed),
-                InferenceOptions {
-                    timeframe: s.timeframe.as_deref(),
-                },
-            )
-            .map_err(|e| e.to_string())?;
+        let options = InferenceOptions {
+            timeframe: s.timeframe.as_deref(),
+        };
+        let mut seeded = Seeded(s.generator, s.seed);
+        if let Some(chunk_size) = s.chunk_size {
+            s.engine
+                .visit_chunks(
+                    &s.series,
+                    &s.request,
+                    options,
+                    seeded,
+                    chunk_size,
+                    |_, _| Ok(()),
+                )
+                .map_err(|e| e.to_string())?;
+        } else {
+            s.engine
+                .forecast_with_options(&s.series, &s.request, &mut seeded, options)
+                .map_err(|e| e.to_string())?;
+        }
         synchronize(device);
         if i >= warmup {
             times.push(started.elapsed().as_secs_f64());
@@ -456,9 +548,17 @@ fn bench(o: &Options) -> Result<(), String> {
         .timeframe
         .as_ref()
         .map_or_else(|| "null".to_owned(), |name| format!("\"{name}\""));
+    let generator_name = match s.generator {
+        GeneratorKind::NativeSplitmix64InverseCdf => "splitmix64",
+        GeneratorKind::TorchMultinomial => "torch-multinomial",
+    };
+    let chunk_size = s
+        .chunk_size
+        .map_or_else(|| "null".to_owned(), |n| n.to_string());
     println!(
         "{{\"engine\":\"kronos-engine (Rust, tch)\",\"device\":\"{device:?}\",\"torch_threads\":{},\
          \"history\":{},\"pred_len\":{},\"samples\":{},\"T\":{},\"top_k\":{},\"top_p\":{},\
+         \"generator\":\"{generator_name}\",\"chunk_size\":{chunk_size},\
          \"max_context\":{},\"use_cache\":{},\"timeframe\":{timeframe},\"warmup\":{warmup},\"reps\":{reps},\"times_s\":{:?},\"median_s\":{median:.4},\
          \"min_s\":{:.4},\"max_s\":{:.4},\"loadavg_before\":\"{load_before}\",\"loadavg_after\":\"{load_after}\"}}",
         tch::get_num_threads(),
@@ -629,5 +729,359 @@ mod tests {
                 .unwrap()
                 .contains("bad timestamp"));
         }
+    }
+
+    #[test]
+    fn generator_and_chunk_size_flags_validate_before_model_loading() {
+        let empty = Options::parse(&[]).unwrap();
+        assert!(matches!(
+            generator(&empty),
+            Ok(GeneratorKind::NativeSplitmix64InverseCdf)
+        ));
+        assert_eq!(chunk_size(&empty).unwrap(), None);
+
+        for (raw, is_torch) in [
+            ("splitmix64", false),
+            ("torch-multinomial", true),
+            ("torch_multinomial", true),
+        ] {
+            let o = Options::parse(&["--generator".into(), raw.into()]).unwrap();
+            let parsed = generator(&o).unwrap();
+            assert_eq!(matches!(parsed, GeneratorKind::TorchMultinomial), is_torch);
+        }
+
+        for bad in ["", "unknown", "SPLITMIX64", "mersenne"] {
+            let o = Options::parse(&[
+                "--generator".into(),
+                bad.into(),
+                "--model".into(),
+                "/nonexistent/model".into(),
+            ])
+            .unwrap();
+            assert!(generator(&o).is_err());
+            assert!(setup(&o).err().unwrap().contains("--generator"));
+        }
+
+        for (raw, expected) in [("1", 1), ("4", 4)] {
+            let o = Options::parse(&["--chunk-size".into(), raw.into()]).unwrap();
+            assert_eq!(chunk_size(&o).unwrap(), Some(expected));
+        }
+
+        for bad in ["0", "-1", "abc", "", "1.5"] {
+            let o = Options::parse(&[
+                "--chunk-size".into(),
+                bad.into(),
+                "--model".into(),
+                "/nonexistent/model".into(),
+            ])
+            .unwrap();
+            assert!(chunk_size(&o).is_err());
+            assert!(setup(&o).err().unwrap().contains("--chunk-size"));
+        }
+    }
+
+    struct TempDir(PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_tiny_fixture(tag: &str) -> (TempDir, PathBuf, PathBuf, PathBuf) {
+        use serde_json::json;
+        use std::path::Path;
+        use tch::{Kind, Tensor};
+
+        fn add(tensors: &mut Vec<(String, Tensor)>, name: &str, shape: &[i64]) {
+            let phase = name.bytes().map(u64::from).sum::<u64>() as f64 * 0.071;
+            let count = shape.iter().product::<i64>();
+            let value = if name.ends_with("norm.weight")
+                || name.contains(".norm1.")
+                || name.contains(".norm2.")
+            {
+                Tensor::ones(shape, (Kind::Float, Device::Cpu))
+            } else {
+                ((Tensor::arange(count, (Kind::Float, Device::Cpu)) * 0.73 + phase).sin() * 0.2)
+                    .view(shape)
+            };
+            tensors.push((name.into(), value));
+        }
+
+        fn linear(t: &mut Vec<(String, Tensor)>, name: &str, input: i64, output: i64, bias: bool) {
+            add(t, &format!("{name}.weight"), &[output, input]);
+            if bias {
+                add(t, &format!("{name}.bias"), &[output]);
+            }
+        }
+
+        fn attention(t: &mut Vec<(String, Tensor)>, name: &str, heads: i64) {
+            for projection in ["q_proj", "k_proj", "v_proj", "out_proj"] {
+                linear(t, &format!("{name}.{projection}"), 16, 16, true);
+            }
+            let head_dim = 16 / heads;
+            let frequencies: Vec<f32> = (0..head_dim / 2)
+                .map(|i| 1.0 / 10000.0f32.powf((2 * i) as f32 / head_dim as f32))
+                .collect();
+            t.push((
+                format!("{name}.rotary.inv_freq"),
+                Tensor::from_slice(&frequencies),
+            ));
+        }
+
+        fn block(t: &mut Vec<(String, Tensor)>, name: &str, heads: i64) {
+            attention(t, &format!("{name}.self_attn"), heads);
+            add(t, &format!("{name}.norm1.weight"), &[16]);
+            add(t, &format!("{name}.norm2.weight"), &[16]);
+            linear(t, &format!("{name}.ffn.w1"), 16, 32, false);
+            linear(t, &format!("{name}.ffn.w3"), 16, 32, false);
+            linear(t, &format!("{name}.ffn.w2"), 32, 16, false);
+        }
+
+        fn save(dir: &Path, config: serde_json::Value, tensors: &[(String, Tensor)]) {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(
+                dir.join("config.json"),
+                serde_json::to_vec(&config).unwrap(),
+            )
+            .unwrap();
+            Tensor::write_safetensors(tensors, dir.join("model.safetensors")).unwrap();
+        }
+
+        tch::set_num_threads(1);
+        let root =
+            std::env::temp_dir().join(format!("kronos-cli-test-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let model = root.join("model");
+        let tokenizer = root.join("tokenizer");
+        let csv = root.join("bars.csv");
+
+        let mut t = Vec::new();
+        add(&mut t, "embedding.emb_s1.weight", &[4, 16]);
+        add(&mut t, "embedding.emb_s2.weight", &[4, 16]);
+        linear(&mut t, "embedding.fusion_proj", 32, 16, true);
+        for (name, rows) in [
+            ("minute", 60),
+            ("hour", 24),
+            ("weekday", 7),
+            ("day", 32),
+            ("month", 13),
+        ] {
+            add(
+                &mut t,
+                &format!("time_emb.{name}_embed.weight"),
+                &[rows, 16],
+            );
+        }
+        block(&mut t, "transformer.0", 2);
+        block(&mut t, "transformer.1", 2);
+        attention(&mut t, "dep_layer.cross_attn", 4);
+        add(&mut t, "norm.weight", &[16]);
+        add(&mut t, "dep_layer.norm.weight", &[16]);
+        linear(&mut t, "head.proj_s1", 16, 4, true);
+        linear(&mut t, "head.proj_s2", 16, 4, true);
+        save(
+            &model,
+            json!({"s1_bits":2,"s2_bits":2,"n_layers":2,"d_model":16,
+                "n_heads":2,"ff_dim":32,"learn_te":true}),
+            &t,
+        );
+
+        t.clear();
+        for (name, input, output) in [
+            ("embed", 6, 16),
+            ("head", 16, 6),
+            ("quant_embed", 16, 4),
+            ("post_quant_embed", 4, 16),
+            ("post_quant_embed_pre", 2, 16),
+        ] {
+            linear(&mut t, name, input, output, true);
+        }
+        block(&mut t, "encoder.0", 4);
+        block(&mut t, "decoder.0", 4);
+        t.push((
+            "tokenizer.bsq.basis".into(),
+            Tensor::from_slice(&[1i64, 2, 4, 8]),
+        ));
+        t.push((
+            "tokenizer.bsq.group_basis".into(),
+            Tensor::from_slice(&[1i64, 2]),
+        ));
+        save(
+            &tokenizer,
+            json!({"d_in":6,"d_model":16,"n_heads":4,"ff_dim":32,
+                "n_enc_layers":2,"n_dec_layers":2,"s1_bits":2,"s2_bits":2,"group_size":2}),
+            &t,
+        );
+
+        std::fs::write(
+            &csv,
+            "timestamps,open,high,low,close,volume,amount\n\
+             2024-01-01T00:00:00Z,100,102,99,101,10,1005\n\
+             2024-01-01T01:00:00Z,101,103,100,102,12,1218\n\
+             2024-01-01T02:00:00Z,102,104,101,103,11,1127.5\n\
+             2024-01-01T03:00:00Z,103,105,102,104,15,1552.5\n\
+             2024-01-01T04:00:00Z,104,106,103,105,14,1463\n\
+             2024-01-01T05:00:00Z,105,107,104,106,13,1371.5\n",
+        )
+        .unwrap();
+
+        (TempDir(root), model, tokenizer, csv)
+    }
+
+    #[test]
+    fn forecast_and_bench_support_torch_multinomial_and_chunk_size() {
+        let (tmp, model, tokenizer, csv) = write_tiny_fixture("torch-chunked");
+        let out_chunked = tmp.0.join("mean-chunked.csv");
+        let paths_chunked = tmp.0.join("paths-chunked.csv");
+        let out_quantiles = tmp.0.join("quantiles-chunked.csv");
+        let out_single_chunk = tmp.0.join("mean-single-chunk.csv");
+        let out_unchunked = tmp.0.join("mean-unchunked.csv");
+
+        let base_args = |extra: &[&str]| -> Vec<String> {
+            let mut args = vec![
+                "--model".to_string(),
+                model.to_string_lossy().into_owned(),
+                "--tokenizer".to_string(),
+                tokenizer.to_string_lossy().into_owned(),
+                "--data".to_string(),
+                csv.to_string_lossy().into_owned(),
+                "--history-rows".to_string(),
+                "4".to_string(),
+                "--pred-len".to_string(),
+                "2".to_string(),
+                "--max-context".to_string(),
+                "8".to_string(),
+                "--device".to_string(),
+                "cpu".to_string(),
+                "--seed".to_string(),
+                "7".to_string(),
+                "--generator".to_string(),
+                "torch-multinomial".to_string(),
+            ];
+            args.extend(extra.iter().map(|s| (*s).to_string()));
+            args
+        };
+
+        let chunked_opts = Options::parse(&base_args(&[
+            "--samples",
+            "4",
+            "--chunk-size",
+            "2",
+            "--out",
+            &out_chunked.to_string_lossy(),
+            "--paths-out",
+            &paths_chunked.to_string_lossy(),
+        ]))
+        .unwrap();
+        forecast(&chunked_opts).unwrap();
+
+        let mean_text = std::fs::read_to_string(&out_chunked).unwrap();
+        assert_eq!(mean_text.lines().count(), 3);
+        let paths_text = std::fs::read_to_string(&paths_chunked).unwrap();
+        assert_eq!(paths_text.lines().count(), 1 + 4 * 2);
+
+        // Compare CLI chunked output directly against Engine::visit_chunks.
+        let s = setup(&chunked_opts).unwrap();
+        let mut expected_raw = Vec::new();
+        let mut expected_repaired = Vec::new();
+        let mut norm = None;
+        s.engine
+            .visit_chunks(
+                &s.series,
+                &s.request,
+                InferenceOptions::default(),
+                Seeded(GeneratorKind::TorchMultinomial, 7),
+                2,
+                |_, out| {
+                    norm = Some(out.normalization);
+                    expected_raw.extend_from_slice(&out.raw);
+                    expected_repaired.extend_from_slice(&out.repaired);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let combined = ForecastOutput {
+            sample_count: 4,
+            pred_len: 2,
+            raw: expected_raw,
+            repaired: expected_repaired,
+            s1_tokens: Vec::new(),
+            s2_tokens: Vec::new(),
+            normalization: norm.unwrap(),
+        };
+        let expected_mean_csv = forecast_csv(
+            &combined,
+            &s.request.future_wall_seconds,
+            s.clock_kind,
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(mean_text, expected_mean_csv);
+
+        // Quantiles across streamed chunks match quantiles over the combined paths.
+        let quantile_opts = Options::parse(&base_args(&[
+            "--samples",
+            "4",
+            "--chunk-size",
+            "2",
+            "--quantiles",
+            "0.1,0.5,0.9",
+            "--out",
+            &out_quantiles.to_string_lossy(),
+        ]))
+        .unwrap();
+        forecast(&quantile_opts).unwrap();
+        let expected_quantile_csv = forecast_csv(
+            &combined,
+            &s.request.future_wall_seconds,
+            s.clock_kind,
+            Some(&[0.1, 0.5, 0.9]),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&out_quantiles).unwrap(),
+            expected_quantile_csv
+        );
+
+        // A single fitting chunk keeps the request seed unchanged vs omitting --chunk-size.
+        let single_chunk_opts = Options::parse(&base_args(&[
+            "--samples",
+            "2",
+            "--chunk-size",
+            "2",
+            "--out",
+            &out_single_chunk.to_string_lossy(),
+        ]))
+        .unwrap();
+        let unchunked_opts = Options::parse(&base_args(&[
+            "--samples",
+            "2",
+            "--out",
+            &out_unchunked.to_string_lossy(),
+        ]))
+        .unwrap();
+        forecast(&single_chunk_opts).unwrap();
+        forecast(&unchunked_opts).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&out_single_chunk).unwrap(),
+            std::fs::read_to_string(&out_unchunked).unwrap()
+        );
+
+        // Bench runs with both --generator torch-multinomial and --chunk-size.
+        let bench_opts = Options::parse(&base_args(&[
+            "--samples",
+            "4",
+            "--chunk-size",
+            "2",
+            "--warmup",
+            "0",
+            "--reps",
+            "1",
+        ]))
+        .unwrap();
+        bench(&bench_opts).unwrap();
     }
 }

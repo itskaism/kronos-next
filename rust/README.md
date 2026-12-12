@@ -79,10 +79,10 @@ extension exposes `repair_report_json`, `agreement_report_json`, and
 |---|---|
 | Several series per request (`forecast_batch`, `predict_batch`) | `forecast-json` executes independent series sequentially with one model load. |
 | Timeframe-conditioned checkpoints (`timeframes` in `config.json`) | Explicit `--timeframe` for `forecast` and `bench`, `InferenceOptions` in Rust, or per-series `timeframe` in JSON. Numerical fixtures are not evidence of trained quality. |
-| Token draws | SplitMix64 inverse-CDF by default; `torch_multinomial` explicitly uses the libtorch device generator for PyTorch-compatible draws. |
+| Token draws | SplitMix64 inverse-CDF by default (`--generator splitmix64`); `torch_multinomial` (`--generator torch-multinomial` in CLI or `sampling.generator` in JSON) explicitly uses the libtorch device generator for PyTorch-compatible draws. |
 | `ForecastResult` | The resident binding can emit canonical per-series results with opt-in hashes of the loaded bytes and consumed input. These are not PyTorch state-dict hashes. |
 | Distribution evaluation | `ForecastOutput::score_channel` takes already aligned observations and returns per-step finite-ensemble CRPS, central interval score, inclusion and width. Callers must check timestamp identities; the method does not issue a pairing receipt. |
-| Chunked path generation | `Engine::visit_chunks` streams path groups under the workspace limits. Group sizes and seed derivation match Python; the generator is selected independently. |
+| Chunked path generation | `Engine::visit_chunks` (`--chunk-size N` in `kronos-rs forecast`/`bench` or `chunk_size` in JSON) streams path groups under the workspace limits. Group sizes and seed derivation match Python; the generator is selected independently. |
 | ONNX backend | Not ported; this engine runs libtorch only. |
 | pandas inputs with timezones | The engine takes wall-clock seconds. The CLI accepts consistently naive or UTC whole-second timestamps; other offsets and mixed clocks are rejected. `NativeKronosPredictor` extracts local wall-clock whole seconds for Rust while preserving the caller's exact `DatetimeIndex` timezone on returned `ForecastResult` and `DataFrame` outputs. |
 | Python bindings | `NativeForecastEngine` loads a resident Rust engine in the Python process, and `NativeKronosPredictor` provides a drop-in `KronosPredictor` interface (`predict`, `predict_batch`, `forecast`, `forecast_batch`, `pin_checkpoint_identity`, `unpin_checkpoint_identity`) over it. The subprocess client remains available for process isolation. |
@@ -155,8 +155,11 @@ target/release/kronos-rs forecast --model <Kronos-small dir> --tokenizer <Kronos
 The CSV needs a header with a timestamp column (`timestamps`, `timestamp`, `date` or `time`) and
 `open`, `high`, `low`, `close`; `volume` and `amount` are optional. `--history-rows N` uses the first
 `N` rows as history; later rows only supply the forecast timestamps, and beyond the file they
-continue with the last spacing (or `--step-seconds`). The output is the mean over the repaired
-paths; `--paths-out` writes every raw path. `kronos-rs --help` lists all options.
+continue with the last spacing (or `--step-seconds`). Pass `--generator torch-multinomial` to draw
+with libtorch's device-local multinomial instead of the default `--generator splitmix64`, and
+`--chunk-size N` to stream draws in chunks of at most `N` paths across both `forecast` and `bench`.
+The output is the mean over the repaired paths; `--paths-out` writes every raw path.
+`kronos-rs --help` lists all options.
 
 CSV timestamps must be valid Gregorian dates (`YYYY-MM-DD`) or date-times with a space or `T`
 and `HH:MM[:SS]`. All rows must use the same clock: either timezone-naive, or UTC marked with
@@ -575,9 +578,13 @@ web receipts identify the default native inverse-CDF sampler.
 
 ### Request-local PyTorch multinomial
 
-For the native JSON worker or resident binding, set `series[i].sampling.generator`
-to `"torch_multinomial"` to use libtorch's device-local, privately seeded
-`multinomial` at each S1/S2 draw. Chunks use the same per-chunk seed schedule as
-`forecast_in_chunks`. The default `"native_splitmix64_inverse_cdf"` is unchanged.
+For `kronos-rs forecast` and `kronos-rs bench`, pass `--generator torch-multinomial`
+(with optional `--chunk-size N`), or for the native JSON worker / resident binding
+set `series[i].sampling.generator` to `"torch_multinomial"` to use libtorch's
+device-local, privately seeded `multinomial` at each S1/S2 draw. Chunks use the
+same per-chunk seed schedule as `forecast_in_chunks`. The default
+`"native_splitmix64_inverse_cdf"` (`--generator splitmix64`) is unchanged.
 Compare seeds on the same device, libtorch version, weights, settings and sample
-batch shape. This does not imply CPU and CUDA produce identical draws.
+batch shape. This does not imply CPU and CUDA produce identical draws. CI checks
+CPU parity on both `Kronos-small` + `Kronos-Tokenizer-base` and
+`Kronos-mini` + `Kronos-Tokenizer-2k`.

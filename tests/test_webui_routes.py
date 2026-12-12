@@ -1400,3 +1400,90 @@ def test_an_explicit_device_choice_is_what_the_model_loads_on(web, monkeypatch):
 
     assert response.status_code == 200
     assert str(web_app.predictor.device) == "cpu"
+
+
+def test_native_web_predictor_forwards_sampling_cache_seed_and_generator():
+    from webui.native_forecast import NativeWebPredictor
+
+    calls = []
+
+    class StubEngine:
+        def forecast_results(self, request, *, provenance=None):
+            calls.append((request, provenance))
+            return {"web": {"ok": True}}
+
+    df = pd.DataFrame({
+        "open": [10.0, 11.0],
+        "high": [12.0, 13.0],
+        "low": [9.0, 10.0],
+        "close": [11.0, 12.0],
+        "volume": [100.0, 110.0],
+    })
+    x_ts = pd.Series(pd.date_range("2024-01-01", periods=2, freq="h", tz="UTC"))
+    y_ts = pd.Series(pd.date_range("2024-01-01 02:00", periods=1, freq="h", tz="UTC"))
+    predictor = NativeWebPredictor(StubEngine(), "cpu", 512, {})
+
+    out = predictor.forecast(
+        df=df, x_timestamp=x_ts, y_timestamp=y_ts, pred_len=1,
+        T=1.0, top_p=0.9, sample_count=2, provenance={"source": "unit"},
+    )
+    assert out == {"ok": True}
+    req, prov = calls[-1]
+    assert prov == {"source": "unit"}
+    assert req["schema_version"] == 1 and req["request_id"] == "web" and req["use_cache"] is False
+    spec = req["series"][0]
+    assert spec["sampling"] == {"temperature": 1.0, "top_k": 0, "top_p": 0.9}
+    assert isinstance(spec["seed"], int) and 0 <= spec["seed"] < 2**63
+
+    predictor.forecast(
+        df=df, x_timestamp=x_ts, y_timestamp=y_ts, pred_len=1,
+        T=0.8, top_p=0.95, sample_count=3, provenance={"source": "explicit"},
+        timeframe="H1", top_k=5, seed=42, use_cache=True, generator="torch_multinomial",
+    )
+    req2, _ = calls[-1]
+    assert req2["use_cache"] is True
+    spec2 = req2["series"][0]
+    assert spec2["seed"] == 42 and spec2["timeframe"] == "H1"
+    assert spec2["sampling"] == {
+        "temperature": 0.8, "top_k": 5, "top_p": 0.95, "generator": "torch_multinomial",
+    }
+
+    predictor.forecast(
+        df=df, x_timestamp=x_ts, y_timestamp=y_ts, pred_len=1,
+        T=1.0, top_p=1.0, sample_count=1, provenance={},
+        seed=0, generator="native_splitmix64_inverse_cdf",
+    )
+    assert calls[-1][0]["series"][0]["seed"] == 0
+    assert calls[-1][0]["series"][0]["sampling"]["generator"] == "native_splitmix64_inverse_cdf"
+
+
+@pytest.mark.parametrize(("kwargs", "match"), [
+    ({"top_k": -1}, "top_k"),
+    ({"top_k": True}, "top_k"),
+    ({"top_k": 1.5}, "top_k"),
+    ({"use_cache": 1}, "use_cache"),
+    ({"use_cache": "true"}, "use_cache"),
+    ({"seed": -1}, "seed"),
+    ({"seed": 2**63}, "seed"),
+    ({"seed": False}, "seed"),
+    ({"seed": 1.0}, "seed"),
+    ({"generator": "splitmix64"}, "generator"),
+    ({"generator": "unknown"}, "generator"),
+    ({"generator": 123}, "generator"),
+])
+def test_native_web_predictor_rejects_invalid_forecast_options(kwargs, match):
+    from webui.native_forecast import NativeWebPredictor
+
+    class NeverCalledEngine:
+        def forecast_results(self, request, *, provenance=None):
+            raise AssertionError("engine should not be called on invalid options")
+
+    df = pd.DataFrame({"open": [1.0], "high": [2.0], "low": [0.5], "close": [1.5]})
+    x_ts = pd.Series(pd.date_range("2024-01-01", periods=1, freq="h", tz="UTC"))
+    y_ts = pd.Series(pd.date_range("2024-01-01 01:00", periods=1, freq="h", tz="UTC"))
+    predictor = NativeWebPredictor(NeverCalledEngine(), "cpu", 512, {})
+    with pytest.raises(ValueError, match=match):
+        predictor.forecast(
+            df=df, x_timestamp=x_ts, y_timestamp=y_ts, pred_len=1,
+            T=1.0, top_p=0.9, sample_count=1, provenance={}, **kwargs,
+        )
