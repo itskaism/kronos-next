@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Experimental label-free V2 candidate replay and frozen paired outcome scoring with declared feature schema binding.
+
 - Optional predeclared neural research-arm weight retention with safetensors, exact identity and strict restore.
 
 - Experimental causal two-state volatility regime baseline fitted on delivered training observations.

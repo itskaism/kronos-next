@@ -64,6 +64,15 @@ def decode_context_snapshot(raw, *, expected_sha256):
     Null means missing. Missing features must have false observed masks;
     missing labels remain NaN until the pilot's selected-target validation.
     """
+    return _decode_snapshot(raw, expected_sha256, labelled=True)
+
+
+def decode_context_forecast_snapshot(raw, *, expected_sha256):
+    """Decode prepared inputs and planned target clocks, never target values."""
+    return _decode_snapshot(raw, expected_sha256, labelled=False)
+
+
+def _decode_snapshot(raw, expected_sha256, *, labelled):
     obj, digest = _decode(raw, expected_sha256, SNAPSHOT_LIMIT)
     if set(obj) != {"schema_version", "metadata", "rows"} or type(obj["schema_version"]) is not int or obj["schema_version"] != 1:
         raise ValueError("unsupported context snapshot schema")
@@ -77,17 +86,23 @@ def decode_context_snapshot(raw, *, expected_sha256):
             raise ValueError("require source and rights declarations")
     if not isinstance(meta["source_manifest_sha256"], str) or re.fullmatch(r"[0-9a-f]{64}", meta["source_manifest_sha256"]) is None:
         raise ValueError("require declared source manifest digest")
-    keys = {"instrument", "domain", "origin", "label_end", "label_ready", "return_target", "values", "observed"}
+    keys = {"instrument", "domain", "origin", "label_end", "values", "observed"}
+    if labelled:
+        keys |= {"label_ready", "return_target"}
     if not isinstance(rows, dict) or set(rows) not in (keys, keys | {"auxiliary", "auxiliary_observed"}):
         raise ValueError("invalid context row schema")
-    d = {k: _array(rows[k], "clock") for k in ("origin", "label_end", "label_ready")}
-    d.update({k: _array(rows[k], "numeric") for k in ("return_target", "values")})
+    d = {k: _array(rows[k], "clock") for k in ("origin", "label_end")}
+    d["values"] = _array(rows["values"], "numeric")
+    if labelled:
+        d["label_ready"] = _array(rows["label_ready"], "clock")
+        d["return_target"] = _array(rows["return_target"], "numeric")
     d["observed"] = _array(rows["observed"], "mask")
     x, mask, origin = d["values"], d["observed"], d["origin"]
     if (origin.ndim != 1 or not 1 <= len(origin) <= 10000 or x.ndim != 4 or x.shape[0] != len(origin)
             or not all(x.shape) or mask.shape != x.shape or not np.isfinite(x[mask]).all()
             or d["label_end"].ndim != 2 or d["label_end"].shape[0] != len(origin)
-            or d["label_ready"].shape != d["label_end"].shape or d["return_target"].shape != d["label_end"].shape):
+            or (labelled and (d["label_ready"].shape != d["label_end"].shape
+                              or d["return_target"].shape != d["label_end"].shape))):
         raise ValueError("misaligned context, observed values or target arrays")
     d["instrument"] = _names(rows["instrument"], len(origin))
     d["domain"] = _names(rows["domain"], len(origin))
@@ -103,8 +118,29 @@ def decode_context_snapshot(raw, *, expected_sha256):
         d.update(auxiliary=aux, auxiliary_observed=seen)
     else:
         _names(meta["auxiliary_names"], 0, unique=True)
+    d["feature_schema"] = {"kind": meta["kind"], **{key: meta[key].copy() for key in
+                           ("stream_ids", "feature_names", "horizon_ids", "auxiliary_names")}}
     d["provenance"] = f"sha256:{digest}"
     return d, {"snapshot_sha256": digest, "metadata": meta, "rights_verified": False}
+
+
+def context_keys(instrument, domain, origin, label_end):
+    """Validate per-instrument order and the planned horizon clocks."""
+    if (origin.ndim != 1 or origin.dtype.kind != "i" or not 1 <= len(origin) <= 10000
+            or label_end.ndim != 2 or label_end.shape[0] != len(origin)
+            or not 1 <= label_end.shape[1] <= 128 or label_end.dtype.kind != "i"
+            or (label_end <= origin[:, None]).any() or (label_end[:, 1:] <= label_end[:, :-1]).any()
+            or len(instrument) != len(origin) or len(domain) != len(origin)):
+        raise ValueError("invalid planned decision or target clocks")
+    last, kinds, keys = {}, {}, []
+    for symbol, kind, stamp in zip(instrument, domain, origin):
+        if any(not isinstance(v, str) or not v.strip() for v in (symbol, kind)):
+            raise ValueError("invalid instrument or domain identity")
+        if symbol in last and (stamp <= last[symbol] or kind != kinds[symbol]):
+            raise ValueError("instrument origins must be ordered and domain stable")
+        last[symbol], kinds[symbol] = stamp, kind
+        keys.append([symbol, int(stamp)])
+    return keys
 
 
 def decode_context_protocol(raw, *, expected_sha256):
