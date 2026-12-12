@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Drop-in `NativeKronosPredictor` in `kronos_ops/native_engine.py` matching `KronosPredictor`'s `predict`, `predict_batch`, `forecast`, `forecast_batch`, `pin_checkpoint_identity`, and `unpin_checkpoint_identity` APIs over an evidence-enabled `NativeForecastEngine` (with `from_engine`, whole-second timezone preservation, and multi-series schema-v1 batching).
+
 - Experimental `"concat"` fusion mode in `MultiContextForecaster` and matched-budget single-head vs multi-task and fusion ablation pilot (`kronos_ops.context_multitask`) across return quantiles, variance QLIKE and binary event scores with paired moving-block bootstrap differences.
 
 - Experimental V2 compute and precision benchmark (`scripts/bench_v2_compute.py`) profiling `ResidualVolatilityModel` and `MultiContextForecaster` under `fp32` vs `bf16_encoder_fp32_head` autocast with FP32 risk-head assertions and deterministic replay checks.

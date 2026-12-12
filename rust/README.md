@@ -77,8 +77,8 @@ statistics. These methods do not average paths or change CLI/JSON output.
 | Distribution evaluation | `ForecastOutput::score_channel` takes already aligned observations and returns per-step finite-ensemble CRPS, central interval score, inclusion and width. Callers must check timestamp identities; the method does not issue a pairing receipt. |
 | Chunked path generation | `Engine::visit_chunks` streams path groups under the workspace limits. Group sizes and seed derivation match Python; the generator is selected independently. |
 | ONNX backend | Not ported; this engine runs libtorch only. |
-| pandas inputs with timezones | The engine takes wall-clock seconds. The CLI accepts consistently naive or UTC whole-second timestamps; other offsets and mixed clocks are rejected. |
-| Python bindings | `NativeForecastEngine` loads a resident Rust engine in the Python process. The subprocess client remains available. Neither replaces `KronosPredictor` transparently. |
+| pandas inputs with timezones | The engine takes wall-clock seconds. The CLI accepts consistently naive or UTC whole-second timestamps; other offsets and mixed clocks are rejected. `NativeKronosPredictor` extracts local wall-clock whole seconds for Rust while preserving the caller's exact `DatetimeIndex` timezone on returned `ForecastResult` and `DataFrame` outputs. |
+| Python bindings | `NativeForecastEngine` loads a resident Rust engine in the Python process, and `NativeKronosPredictor` provides a drop-in `KronosPredictor` interface (`predict`, `predict_batch`, `forecast`, `forecast_batch`, `pin_checkpoint_identity`, `unpin_checkpoint_identity`) over it. The subprocess client remains available for process isolation. |
 | Released checkpoint pairs (Kronos-mini, small and base) | The native CLI matched Python on 24/24 greedy runs: all three pinned pairs, CPU/CUDA, cache off/on and history length 24/32 with a 32-bar window. All four timestamps, six raw channels and repaired means matched (max absolute difference after float32 CSV round-trip: 0). This does not establish stochastic equivalence or parity at other shapes. |
 | Fine-tuning | Out of scope: training stays in PyTorch. |
 
@@ -463,6 +463,26 @@ and device. Checkpoint hashes identify files, **not** a Python state-dict
 digest or a trusted signer. Caller-supplied provenance remains separate.
 Use the existing `build_forecast_receipt` and receipt store without a new
 artifact schema. A bare JSON batch does not calculate these hashes.
+
+For a drop-in pandas/`ForecastResult` API matching `KronosPredictor` (`predict`,
+`predict_batch`, `forecast`, `forecast_batch`, `pin_checkpoint_identity`,
+`unpin_checkpoint_identity`), use `NativeKronosPredictor`:
+
+```python
+from kronos_ops.native_engine import NativeKronosPredictor
+
+predictor = NativeKronosPredictor(model_dir, tokenizer_dir, device="cuda")
+df_out = predictor.predict(df, x_timestamp, y_timestamp, pred_len=60, sample_count=10, seed=7)
+result = predictor.forecast(df, x_timestamp, y_timestamp, pred_len=60, sample_count=10, seed=7)
+```
+
+`NativeKronosPredictor` enables checkpoint evidence automatically (or wraps an
+already-loaded `evidence=True` `NativeForecastEngine` via
+`NativeKronosPredictor.from_engine(engine)`), defaults to the `torch_multinomial`
+generator (with `native_splitmix64_inverse_cdf` available via `generator=...`),
+accepts whole-second `pd.DatetimeIndex`/`pd.Series` inputs in any timezone while
+preserving the caller's exact timezone on returned outputs, and batches multi-series
+calls into schema-v1 requests of at most 64 series.
 
 `kronos_ops.rust_client.forecast_rust` sends a whole JSON batch to one local
 `kronos-rs` invocation. This is useful when the caller needs the Rust executable
