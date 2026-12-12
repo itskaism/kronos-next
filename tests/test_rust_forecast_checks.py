@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import numpy as np
 import pandas as pd
@@ -17,7 +18,10 @@ from kronos_ops.forecast_receipt import summarize_forecast
 from model.forecast import ForecastResult
 from model.kronos import enforce_ohlc_invariants
 
-_kronos_native = pytest.importorskip("_kronos_native")
+if os.environ.get("KRONOS_TEST_NATIVE_MODULE") == "1":
+    import _kronos_native
+else:
+    _kronos_native = pytest.importorskip("_kronos_native")
 
 VALID_BAR = np.array([10.0, 12.0, 9.0, 11.0, 5.0, 50.0], dtype=np.float64)
 CONTEXT = np.array([98.0, 99.0, 101.0, 102.0, 100.0], dtype=np.float64)

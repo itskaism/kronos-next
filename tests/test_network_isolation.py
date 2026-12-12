@@ -63,11 +63,19 @@ def test_namespace_preserves_native_worker_without_widening_environment(monkeypa
     monkeypatch.setattr(run_network_isolated.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(run_network_isolated.sys, "platform", "linux")
     monkeypatch.setenv("KRONOS_RUST_BIN", "/tmp/compiled native worker")
+    monkeypatch.setenv("PYTHONPATH", "/tmp/native-ext")
+    monkeypatch.setenv("KRONOS_TEST_NATIVE_MODULE", "1")
+    monkeypatch.setenv("KRONOS_TEST_NATIVE_WEB", "1")
+    monkeypatch.setenv("KRONOS_WEB_TEST_SNAPSHOT", "/tmp/snapshot")
     monkeypatch.setenv("LD_PRELOAD", "/tmp/unapproved.so")
     monkeypatch.setenv("KRONOS_UNAPPROVED", "unapproved")
     command = run_network_isolated._namespace_command(["python", "-V"])
     assert "-i" in command
     assert "KRONOS_RUST_BIN=/tmp/compiled native worker" in command
+    assert "PYTHONPATH=/tmp/native-ext" in command
+    assert "KRONOS_TEST_NATIVE_MODULE=1" in command
+    assert "KRONOS_TEST_NATIVE_WEB=1" in command
+    assert "KRONOS_WEB_TEST_SNAPSHOT=/tmp/snapshot" in command
     assert not any(arg.startswith(("LD_PRELOAD=", "KRONOS_UNAPPROVED=")) for arg in command)
 
 
