@@ -44,6 +44,8 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [Experimental V2 compute and precision benchmark](research/v2-compute-benchmark.md): synthetic FP32 vs BF16-encoder/FP32-head training-step latency, memory and replay benchmark.
+
 - [Frozen V2 replay](research/v2-frozen-replay.md): retained candidate inference without labels and exact-cohort scoring.
 
 - [Retained research candidate](research/v2-retained-weights.md): opt-in fixed-arm weight export and strict restoration.
