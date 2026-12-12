@@ -8,6 +8,7 @@
 
 pub mod calendar;
 pub mod checkpoint;
+pub mod checks;
 pub mod chunks;
 pub mod distribution;
 pub mod error;
@@ -23,6 +24,7 @@ pub mod tokenizer;
 #[cfg(test)]
 mod test_support;
 
+pub use checks::{AgreementReport, ForecastSummary, RepairReport};
 pub use distribution::QuantileForecast;
 pub use error::{Error, Result};
 pub use forecast::{

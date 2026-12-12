@@ -11,10 +11,13 @@ on:
       - "model/**"
       - "kronos_ops/rust_client.py"
       - "kronos_ops/native_engine.py"
+      - "kronos_ops/forecast_checks.py"
+      - "kronos_ops/forecast_receipt.py"
       - "webui/native_forecast.py"
       - "webui/app.py"
       - "tests/test_webui_routes.py"
       - "tests/test_rust_process_client.py"
+      - "tests/test_rust_forecast_checks.py"
       - "tests/conftest.py"
       - "scripts/run_network_isolated.py"
       - "evidence/checkpoint-manifest.json"
@@ -27,10 +30,13 @@ on:
       - "model/**"
       - "kronos_ops/rust_client.py"
       - "kronos_ops/native_engine.py"
+      - "kronos_ops/forecast_checks.py"
+      - "kronos_ops/forecast_receipt.py"
       - "webui/native_forecast.py"
       - "webui/app.py"
       - "tests/test_webui_routes.py"
       - "tests/test_rust_process_client.py"
+      - "tests/test_rust_forecast_checks.py"
       - "tests/conftest.py"
       - "scripts/run_network_isolated.py"
       - "evidence/checkpoint-manifest.json"
@@ -220,6 +226,8 @@ jobs:
           ln -s "$PWD/rust/target/release/lib_kronos_native.so" "$RUNNER_TEMP/_kronos_native.so"
           PYTHONPATH="$RUNNER_TEMP:$PWD" .venv/bin/python scripts/run_network_isolated.py -- \
             .venv/bin/python -m pytest tests/test_rust_process_client.py -k resident --disable-socket -vv
+          PYTHONPATH="$RUNNER_TEMP:$PWD" .venv/bin/python scripts/run_network_isolated.py -- \
+            .venv/bin/python -m pytest tests/test_rust_forecast_checks.py --disable-socket -vv
           PYTHONPATH="$RUNNER_TEMP:$PWD" KRONOS_TEST_NATIVE_WEB=1 \
           KRONOS_WEB_TEST_SNAPSHOT="$RUNNER_TEMP/checkpoint-snapshot" \
             .venv/bin/python scripts/run_network_isolated.py -- \

@@ -14,12 +14,15 @@ repository.
 
 - Drop-in `NativeKronosPredictor` in `kronos_ops/native_engine.py` matching `KronosPredictor`'s `predict`, `predict_batch`, `forecast`, `forecast_batch`, `pin_checkpoint_identity`, and `unpin_checkpoint_identity` APIs over an evidence-enabled `NativeForecastEngine` (with `from_engine`, whole-second timezone preservation, and multi-series schema-v1 batching).
 
+- Native Rust forecast checks (`repair_report`, `agreement_report`) and receipt summary (`summarize_forecast`) in `kronos_engine::checks`, on `ForecastOutput`, and via `_kronos_native` PyO3 JSON bindings.
+
+- Experimental causal volatility-regime-conditioned conformal interval calibration, four-arm fallback/abstention evaluation (`kronos_ops.regime_reliability`) and reproducible weekly reference-mark CLI (`examples/weekly_calibrated_intervals.py`).
+
 - Experimental `"concat"` fusion mode in `MultiContextForecaster` and matched-budget single-head vs multi-task and fusion ablation pilot (`kronos_ops.context_multitask`) across return quantiles, variance QLIKE and binary event scores with paired moving-block bootstrap differences.
 
 - Experimental V2 compute and precision benchmark (`scripts/bench_v2_compute.py`) profiling `ResidualVolatilityModel` and `MultiContextForecaster` under `fp32` vs `bf16_encoder_fp32_head` autocast with FP32 risk-head assertions and deterministic replay checks.
 
 - Experimental label-free V2 candidate replay and frozen paired outcome scoring with declared feature schema binding.
-
 - Optional predeclared neural research-arm weight retention with safetensors, exact identity and strict restore.
 
 - Experimental causal two-state volatility regime baseline fitted on delivered training observations.
