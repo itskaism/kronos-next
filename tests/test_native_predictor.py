@@ -494,7 +494,12 @@ def tiny_native_checkpoints(tmp_path_factory):
 
 @pytest.mark.parametrize('use_cache', [False, True])
 def test_native_predictor_matches_python_predictor_single_and_batch(tiny_native_checkpoints, use_cache):
-    pytest.importorskip('_kronos_native')
+    import os
+    import torch  # noqa: F401 - register application libtorch before importing _kronos_native
+    if os.environ.get('KRONOS_TEST_NATIVE_MODULE') == '1':
+        import _kronos_native  # noqa: F401
+    else:
+        pytest.importorskip('_kronos_native')
     from model import Kronos, KronosPredictor, KronosTokenizer
     from kronos_ops.native_engine import NativeForecastEngine
 

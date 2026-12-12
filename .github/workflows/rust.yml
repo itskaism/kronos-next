@@ -18,6 +18,7 @@ on:
       - "tests/test_webui_routes.py"
       - "tests/test_rust_process_client.py"
       - "tests/test_rust_forecast_checks.py"
+      - "tests/test_native_predictor.py"
       - "tests/conftest.py"
       - "scripts/run_network_isolated.py"
       - "evidence/checkpoint-manifest.json"
@@ -37,6 +38,7 @@ on:
       - "tests/test_webui_routes.py"
       - "tests/test_rust_process_client.py"
       - "tests/test_rust_forecast_checks.py"
+      - "tests/test_native_predictor.py"
       - "tests/conftest.py"
       - "scripts/run_network_isolated.py"
       - "evidence/checkpoint-manifest.json"
@@ -227,7 +229,7 @@ jobs:
           PYTHONPATH="$RUNNER_TEMP:$PWD" .venv/bin/python scripts/run_network_isolated.py -- \
             .venv/bin/python -m pytest tests/test_rust_process_client.py -k resident --disable-socket -vv
           PYTHONPATH="$RUNNER_TEMP:$PWD" .venv/bin/python scripts/run_network_isolated.py -- \
-            .venv/bin/python -m pytest tests/test_rust_forecast_checks.py --disable-socket -vv
+            .venv/bin/python -m pytest tests/test_rust_forecast_checks.py tests/test_native_predictor.py --disable-socket -vv
           PYTHONPATH="$RUNNER_TEMP:$PWD" KRONOS_TEST_NATIVE_WEB=1 \
           KRONOS_WEB_TEST_SNAPSHOT="$RUNNER_TEMP/checkpoint-snapshot" \
             .venv/bin/python scripts/run_network_isolated.py -- \
