@@ -2,10 +2,11 @@
 
 The [retained research candidate](v2-retained-weights.md) now binds the declared
 ordered feature schema (stream, feature, horizon and auxiliary names, plus
-market/synthetic kind). The byte-pinned training CLI also binds the original
-protocol digest in the bundle. Older bundles without a feature schema are not
-eligible for this replay path. Retrain or export a schema-bound candidate from
-the exact registered inputs; do not invent a schema after the fact.
+market/synthetic kind) and trained instrument-to-domain assignments. The
+byte-pinned training CLI also binds the original protocol digest in the bundle.
+Older bundles without a feature schema are not eligible for this replay path.
+Retrain or export a schema-bound candidate from the exact registered inputs; do
+not invent a schema after the fact.
 
 ## Freeze inputs and predictions before outcomes
 

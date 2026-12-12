@@ -77,7 +77,7 @@ def test_optional_pilot_runs_three_matched_arms():
     assert result["representation_diagnostics"]["test"]["levels"] == 13
     assert result["update_schedule"] == default["update_schedule"]
     changed = dict(data, return_target=data["return_target"].copy())
-    changed["return_target"][origin > 1200] *= 20
+    changed["return_target"][data["label_ready"].max(axis=1) > 1200] *= 20
     mutated = run_context_return_pilot(changed, **args, representation_ablation=True)
     assert all(result["scores"][name]["quantiles"] == mutated["scores"][name]["quantiles"] for name in names)
     assert not result["promotion_authorized"]

@@ -89,7 +89,7 @@ def test_masked_and_never_trained_feature_changes_are_invariant(trained):
     assert a["input_snapshot_sha256"] != b["input_snapshot_sha256"]
 
 
-@pytest.mark.parametrize("kind", ["label", "schema", "kind", "early", "target", "duplicate", "missing", "bundle", "snapshot"])
+@pytest.mark.parametrize("kind", ["label", "schema", "kind", "domain", "early", "target", "duplicate", "missing", "bundle", "snapshot"])
 def test_refuse_invalid_or_mismatched_inputs(trained, kind):
     result, future = trained
     future = copy.deepcopy(future)
@@ -100,6 +100,8 @@ def test_refuse_invalid_or_mismatched_inputs(trained, kind):
         future["metadata"]["feature_names"].reverse()
     elif kind == "kind":
         future["metadata"]["kind"] = "market"
+    elif kind == "domain":
+        future["rows"]["domain"] = ["crypto" if sym == "A" else dom for sym, dom in zip(future["rows"]["instrument"], future["rows"]["domain"])]
     elif kind == "early":
         future["rows"]["origin"][0] = 1200
     elif kind == "target":

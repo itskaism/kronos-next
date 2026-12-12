@@ -45,7 +45,7 @@ def test_spec_is_independent_and_not_inferred_from_shapes():
         restore_research_weights(model(), record, expected_sha256=record['bundle_sha256'], expected_spec=declaration)
 
 
-@pytest.mark.parametrize('kind', ['digest', 'bytes', 'flag', 'shape', 'nan', 'malformed'])
+@pytest.mark.parametrize('kind', ['digest', 'bytes', 'weights_digest', 'flag', 'shape', 'nan', 'malformed'])
 def test_invalid_or_mismatched_bundle_leaves_destination_unchanged(kind):
     source = model()
     record = pack_research_weights(source, model_spec=spec())
@@ -56,6 +56,11 @@ def test_invalid_or_mismatched_bundle_leaves_destination_unchanged(kind):
         expected = '0'*64
     elif kind == 'bytes':
         record['weights_base64'] = base64.b64encode(b'bad').decode()
+    elif kind == 'weights_digest':
+        record['weights_sha256'] = '0'*64
+        body = {k: v for k, v in record.items() if k != 'bundle_sha256'}
+        expected = sha256(json.dumps(body, sort_keys=True, separators=(',', ':')).encode('ascii')).hexdigest()
+        record['bundle_sha256'] = expected
     elif kind == 'flag':
         record['promotion_authorized'] = True
     elif kind == 'nan':
@@ -66,7 +71,8 @@ def test_invalid_or_mismatched_bundle_leaves_destination_unchanged(kind):
         body = {k: v for k, v in record.items() if k != 'bundle_sha256'}
         expected = sha256(json.dumps(body, sort_keys=True, separators=(',', ':')).encode('ascii')).hexdigest()
         record['bundle_sha256'] = expected
-    with pytest.raises(ValueError):
+    match = 'weights digest' if kind == 'weights_digest' else None
+    with pytest.raises(ValueError, match=match):
         restore_research_weights(destination, record, expected_sha256=expected, expected_spec=spec())
     assert all(torch.equal(v, destination.state_dict()[k]) for k, v in before.items())
 

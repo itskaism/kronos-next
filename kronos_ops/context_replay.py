@@ -81,6 +81,14 @@ def forecast_context_candidate(bundle, *, expected_bundle_sha256, snapshot, expe
         raise ValueError("context exceeds replay budget")
     aux_channels = data["auxiliary"].shape[1] if "auxiliary" in data else 0
     constructor, mapping, mode = _architecture(spec, x, aux_channels, ends.shape[1])
+    inst_domains = spec.get("instrument_domains")
+    if (not isinstance(inst_domains, dict) or not inst_domains or len(inst_domains) > 1024
+            or any(not isinstance(k, str) or not k.strip() or not isinstance(v, str) or not v.strip()
+                   for k, v in inst_domains.items())
+            or (mapping and any(v not in mapping for v in inst_domains.values()))):
+        raise ValueError("invalid trained instrument domain mapping")
+    if any(inst in inst_domains and inst_domains[inst] != kind for inst, kind in zip(data["instrument"], data["domain"])):
+        raise ValueError("trained instrument domain mismatch")
     x, mask = apply_training_scaling(x, mask, spec.get("feature_scaling"))
     if mode is not None:
         x, mask = representation_views(x, mask, mode=mode)
