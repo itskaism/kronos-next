@@ -12,6 +12,8 @@ repository.
 
 ### Added
 
+- Experimental `"concat"` fusion mode in `MultiContextForecaster` and matched-budget single-head vs multi-task and fusion ablation pilot (`kronos_ops.context_multitask`) across return quantiles, variance QLIKE and binary event scores with paired moving-block bootstrap differences.
+
 - Experimental label-free V2 candidate replay and frozen paired outcome scoring with declared feature schema binding.
 
 - Optional predeclared neural research-arm weight retention with safetensors, exact identity and strict restore.
