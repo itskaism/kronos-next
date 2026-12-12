@@ -12,6 +12,14 @@ repository.
 
 ### Added
 
+- Optional predeclared neural research-arm weight retention with safetensors, exact identity and strict restore.
+
+- Experimental causal two-state volatility regime baseline fitted on delivered training observations.
+
+- Experimental corpus shard manifests with exact-byte verification, layer lineage and explicit availability declarations.
+
+- Optional matched continuous/scalar-quantized/hybrid research ablation and per-channel representation diagnostics.
+
 - Experimental byte-pinned local snapshot and protocol CLI for the cross-market return research pilot.
 
 - Experimental chronological direct-quantile interval expansion, empirical interval scoring and explicit research fallback/abstention.
