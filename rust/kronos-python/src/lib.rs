@@ -1,3 +1,4 @@
+use kronos_engine::checks::{agreement_report, repair_report, summarize_forecast};
 use kronos_engine::interchange::{forecast_batch, parse_request, MAX_RESPONSE_BYTES};
 use kronos_engine::Engine;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -85,7 +86,66 @@ impl NativeEngine {
     }
 }
 
+fn check_response_size(output: String) -> PyResult<String> {
+    if output.len() > MAX_RESPONSE_BYTES {
+        return Err(PyValueError::new_err("JSON response exceeds 128 MiB"));
+    }
+    Ok(output)
+}
+
+#[pyfunction]
+fn repair_report_json(
+    py: Python<'_>,
+    raw_paths: Vec<f64>,
+    shape: (usize, usize, usize),
+) -> PyResult<String> {
+    py.detach(move || {
+        let report = repair_report(&raw_paths, [shape.0, shape.1, shape.2, 6])
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        serde_json::to_string(&report)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+            .and_then(check_response_size)
+    })
+}
+
+#[pyfunction]
+fn agreement_report_json(
+    py: Python<'_>,
+    series_paths: Vec<f64>,
+    shape: (usize, usize),
+    context_close: Vec<f64>,
+) -> PyResult<String> {
+    py.detach(move || {
+        let report = agreement_report(&series_paths, shape.0, shape.1, &context_close)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        serde_json::to_string(&report)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+            .and_then(check_response_size)
+    })
+}
+
+#[pyfunction]
+fn summarize_forecast_json(
+    py: Python<'_>,
+    raw_paths: Vec<f64>,
+    repaired_paths: Vec<f64>,
+    shape: (usize, usize, usize),
+) -> PyResult<String> {
+    py.detach(move || {
+        let summary =
+            summarize_forecast(&raw_paths, &repaired_paths, [shape.0, shape.1, shape.2, 6])
+                .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        serde_json::to_string(&summary)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+            .and_then(check_response_size)
+    })
+}
+
 #[pymodule]
 fn _kronos_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add_class::<NativeEngine>()
+    module.add_class::<NativeEngine>()?;
+    module.add_function(wrap_pyfunction!(repair_report_json, module)?)?;
+    module.add_function(wrap_pyfunction!(agreement_report_json, module)?)?;
+    module.add_function(wrap_pyfunction!(summarize_forecast_json, module)?)?;
+    Ok(())
 }

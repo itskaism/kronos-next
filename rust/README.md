@@ -66,6 +66,13 @@ moves from a positive reference. The path choice is explicit: pass `false`
 for Python's default volatility and `true` for its default barrier and excursion
 statistics. These methods do not average paths or change CLI/JSON output.
 
+The `checks` module ports `kronos_ops/forecast_checks.py` (`repair_report`,
+`agreement_report`) and `kronos_ops/forecast_receipt.py:summarize_forecast` to
+Rust, with convenience methods `repair_report()`, `agreement_report(&[f64])`,
+and `summarize()` on `ForecastOutput`. The optional `_kronos_native` Python
+extension exposes `repair_report_json`, `agreement_report_json`, and
+`summarize_forecast_json` over flat `float64` path slices with explicit shapes.
+
 ## Not done yet: gaps against the Python engine
 
 | Python feature | State in Rust |
