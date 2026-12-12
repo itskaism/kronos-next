@@ -48,7 +48,7 @@ def inputs():
     return x, torch.ones_like(x, dtype=torch.bool), torch.tensor([-1, 1]), torch.full((2, 3), .02)
 
 
-@pytest.mark.parametrize('mode', ['primary', 'mean', 'attention'])
+@pytest.mark.parametrize('mode', ['primary', 'concat', 'mean', 'attention'])
 def test_heads_and_missing_stream_invariance(mode):
     m = model(fusion=mode).eval()
     x, mask, ids, baseline = inputs()
@@ -149,3 +149,41 @@ def test_double_model_keeps_double_task_outputs():
     x, mask, ids, baseline = inputs()
     out = model().double().eval()(x.double(), mask, ids, baseline.double())
     assert all(value.dtype == torch.float64 for value in out.values())
+
+
+def test_concat_fusion_masking_auxiliary_and_unchanged_other_modes():
+    m = model(fusion='concat', aux_channels=2).eval()
+    assert m.concat is not None and m.cross is None
+    assert m.concat.weight.shape == (8, 3 * 8)
+    x, mask, ids, baseline = inputs()
+    mask[0, 1] = False
+    aux = torch.tensor([[float('nan'), 3.], [1., 2.]])
+    aux_obs = torch.tensor([[False, False], [True, False]])
+    changed_x = x.clone()
+    changed_x[0, 1] = float('nan')
+    clean_aux = torch.where(aux_obs, aux, 0.)
+    with torch.no_grad():
+        a = m(x, mask, ids, baseline, auxiliary=aux, auxiliary_observed=aux_obs)
+        b = m(changed_x, mask, ids, baseline, auxiliary=clean_aux, auxiliary_observed=aux_obs)
+    for key in a:
+        assert torch.isfinite(a[key]).all()
+        assert torch.equal(a[key], b[key])
+    assert torch.equal(a['variance'], baseline)
+    assert (a['return_quantiles'][..., 1:] >= a['return_quantiles'][..., :-1]).all()
+    assert ((a['event_probability'] >= 0) & (a['event_probability'] <= 1)).all()
+
+    for other in ('primary', 'mean', 'attention'):
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(5)
+            first = model(fusion=other)
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(5)
+            second = model(fusion=other)
+        assert first.concat is None
+        assert list(first.state_dict().keys()) == list(second.state_dict().keys())
+        assert all(not k.startswith('concat.') for k in first.state_dict())
+        for key in first.state_dict():
+            assert torch.equal(first.state_dict()[key], second.state_dict()[key])
+
+    with pytest.raises(ValueError, match='fusion'):
+        model(fusion='invalid')

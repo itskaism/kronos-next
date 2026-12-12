@@ -69,8 +69,8 @@ class MultiContextForecaster(nn.Module):
             raise ValueError("incompatible patch, head or adapter dimensions")
         if type(domains) is not int or not 0 <= domains <= 32 or type(aux_channels) is not int or not 0 <= aux_channels <= 256:
             raise ValueError("invalid domain or auxiliary dimensions")
-        if fusion not in ("primary", "mean", "attention"):
-            raise ValueError("fusion must be primary, mean or attention")
+        if fusion not in ("primary", "concat", "mean", "attention"):
+            raise ValueError("fusion must be primary, concat, mean or attention")
         if (not isinstance(quantiles, tuple) or not 2 <= len(quantiles) <= 32
                 or any(isinstance(q, bool) or not isinstance(q, (int, float)) or not 0 < q < 1 for q in quantiles)
                 or tuple(sorted(set(quantiles))) != quantiles):
@@ -91,6 +91,7 @@ class MultiContextForecaster(nn.Module):
                                      for _ in range(layers)])
         self.aux = nn.Linear(2 * aux_channels, width) if aux_channels else None
         self.cross = nn.MultiheadAttention(width, heads, dropout=0., batch_first=True) if fusion == "attention" else None
+        self.concat = nn.Linear((streams + int(aux_channels > 0)) * width, width) if fusion == "concat" else None
         self.norm = nn.LayerNorm(width)
         if domains:
             self.down = nn.Parameter(torch.empty(domains, width, adapter_rank))
@@ -145,6 +146,8 @@ class MultiContextForecaster(nn.Module):
         if self.fusion == "attention":
             fused, _ = self.cross(primary[:, None], tokens, tokens, key_padding_mask=~present, need_weights=False)
             fused = primary + fused[:, 0]
+        elif self.fusion == "concat":
+            fused = self.concat(tokens.reshape(b, -1))
         elif self.fusion == "mean":
             fused = tokens.sum(dim=1) / present.sum(dim=1, keepdim=True)
         else:
