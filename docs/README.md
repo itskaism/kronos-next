@@ -44,6 +44,8 @@ For a first forecast in a running GPU session, use the [one-command GPU quick st
 
 ## Research records
 
+- [E3 scale-free intraday variance protocol](research/e3-intraday-rv-scale-free.md): compare a sequence forecast with statistical and neural baselines on familiar instruments, unseen instruments and held-out crypto.
+
 - [E2 cross-market FX risk protocol](research/v2-fx-cross-market-risk.md): test whether peer currencies and lagged Brent improve daily variance forecasts on familiar and held-out currencies.
 
 - [E1 frozen weekly representation audit](research/e1-representation-audit.md): compare Kronos before and after quantization and across transformer blocks on the P1 reference marks.
