@@ -14,6 +14,10 @@ repository.
 
 - Native Rust forecast checks (`repair_report`, `agreement_report`) and receipt summary (`summarize_forecast`) in `kronos_engine::checks`, on `ForecastOutput`, and via `_kronos_native` PyO3 JSON bindings.
 
+- Experimental causal volatility-regime-conditioned conformal interval calibration, four-arm fallback/abstention evaluation (`kronos_ops.regime_reliability`) and reproducible weekly reference-mark CLI (`examples/weekly_calibrated_intervals.py`).
+
+- Experimental `"concat"` fusion mode in `MultiContextForecaster` and matched-budget single-head vs multi-task and fusion ablation pilot (`kronos_ops.context_multitask`) across return quantiles, variance QLIKE and binary event scores with paired moving-block bootstrap differences.
+
 - Experimental V2 compute and precision benchmark (`scripts/bench_v2_compute.py`) profiling `ResidualVolatilityModel` and `MultiContextForecaster` under `fp32` vs `bf16_encoder_fp32_head` autocast with FP32 risk-head assertions and deterministic replay checks.
 
 - Experimental label-free V2 candidate replay and frozen paired outcome scoring with declared feature schema binding.
